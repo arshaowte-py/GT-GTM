@@ -34,6 +34,11 @@ export function makeStore() {
       return s.docs.map((d) => ({ id: d.id, ...d.data() }));
     },
 
+    async visitsOn(day) {
+      const s = await db().collection(COL.gtVisits).where('day', '==', day).get();
+      return s.docs.map((d) => ({ id: d.id, ...d.data() }));
+    },
+
     async visitsByRep(repId) {
       const s = await db().collection(COL.gtVisits).where('repId', '==', repId).get();
       return s.docs.map((d) => ({ id: d.id, ...d.data() }));

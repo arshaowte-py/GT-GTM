@@ -11,7 +11,7 @@ Try the rep app without sign-in: serve `public/` and open `/rep/index.html?demo=
 
 ## What is built
 - `functions/` API (`gtApi`): rep day list, visit report, ranks, invite link; admin team and overview; Source Lab (plan, quote, run, areas, keys).
-- `public/rep/` rep web app. Admin pages are not built yet.
+- `public/rep/` rep web app. `public/admin/` admin: Field review, Lead map, Source Lab, Team.
 - `/i/CODE` public short link: sends a phone to Play Store or App Store with the rep's code, and counts opens.
 
 ## Before going live (needs Abdal)
@@ -27,7 +27,8 @@ Try the rep app without sign-in: serve `public/` and open `/rep/index.html?demo=
 - **Start my day:** the rep picks 1 to 4 localities from their patch. The app ranks them by revisits due, open clinics and distance. The list is built once from the rep's GPS and saved in `gt_beats/{rep}_{day}` with no phones. Stops held by another rep today are left out.
 - During the day the rep can **Change** area (visited and skipped stops stay done), use **Add nearby** (the 5 closest open clinics), and **Skip** a clinic with a reason. Skips stay on the plan, not on the contact.
 - **Visit report:** a camera photo stamped with the clinic, time and GPS, plus the GPS fix and a Google Maps link, the status (outcome), a summary of at least 10 characters, and optional tags (brochure shared, code shared, and so on). A photo taken more than 15 minutes before the GPS reading gets `photoStale`. It is shown for review and does not change points.
-- Admin: `GET /api/admin/plans` (today's plans and skip reasons), `GET /api/admin/proof/{visitId}` (the photo). The overview live list now carries summary, tags, photo and map link.
+- Admin **Field** tab (first tab of `/admin`): pick a day (last 14) and a rep. Shows each rep's plan (areas, progress, skips, area changes), every visit as a card (proof photo, status, location check, summary, tags, Google Maps link), a "To review" filter (off-site, no GPS, old photo), and skipped clinics with reasons. Photos are fetched with the admin's sign-in and open full size on click.
+- API: `GET /api/admin/plans?day=`, `GET /api/admin/visits?day=` (default today, up to 60 days back), `GET /api/admin/proof/{visitId}`.
 
 ## Invite attribution
 - Play Store: the link carries `referrer=utm_source=gt_field&utm_medium=whatsapp&utm_campaign=CODE`.

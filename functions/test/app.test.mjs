@@ -20,6 +20,7 @@ const store = {
   contacts: async () => contacts, dropCache() {},
   contact: async (id) => contacts.find((c) => c.id === id) || null,
   visitsSince: async (d) => visits.filter((v) => v.day >= d),
+  visitsOn: async (d) => visits.filter((v) => v.day === d),
   visitsByRep: async (id) => visits.filter((v) => v.repId === id),
   saveVisit: async (cid, id, tp, log) => { saved.push({ cid, id, tp }); visits.push({ id, ...log }); },
   visit: async (id) => visits.find((v) => v.id === id) || null,
@@ -104,7 +105,7 @@ test('ranks show names and points, no phone numbers', async () => {
 });
 
 test('reps are kept out of admin and Source Lab', async () => {
-  for (const p of ['/admin/reps', '/admin/overview', '/admin/map', '/lab', '/lab/areas', '/lab/runs']) assert.equal((await call(REP, p)).status, 403, p);
+  for (const p of ['/admin/reps', '/admin/overview', '/admin/map', '/admin/plans', '/admin/visits', '/lab', '/lab/areas', '/lab/runs']) assert.equal((await call(REP, p)).status, 403, p);
   assert.equal((await call(REP, '/lab/run', { seg: 'clinic', source: 'gplaces' })).status, 403);
   assert.equal((await call(REP, '/lab/key', { name: 'APIFY_TOKEN', value: 'x' })).status, 403);
 });
@@ -118,7 +119,15 @@ test('admin: team list masks phones; overview has leaderboard and live check-ins
   const img = await fetch(base + '/admin/proof/' + o.body.live[0].id, { headers: { 'x-test-user': ADMIN } });
   assert.equal(img.status, 200); assert.equal(img.headers.get('content-type'), 'image/jpeg');
   assert.equal((await fetch(base + '/admin/proof/' + o.body.live[0].id, { headers: { 'x-test-user': REP } })).status, 403);
-  assert.equal((await call(ADMIN, '/admin/plans')).body.plans[0].visited, 1);
+  const plansToday = (await call(ADMIN, '/admin/plans')).body;
+  assert.deepEqual([plansToday.day, plansToday.plans[0].rep, plansToday.plans[0].visited], ['2026-12-12', 'Asha', 1]);
+  const vis = await call(ADMIN, '/admin/visits?day=2026-12-12');
+  assert.deepEqual([vis.body.summary.visits, vis.body.summary.review, vis.body.visits[0].summary, vis.body.visits[0].photo], [1, 0, 'Signed up, wants brochures', true]);
+  assert.ok(!JSON.stringify(vis.body).includes('9811111111'));
+  assert.equal((await call(ADMIN, '/admin/visits?day=2026-12-13')).status, 400);   // future
+  assert.equal((await call(ADMIN, '/admin/visits?day=2026-01-01')).status, 400);   // too old
+  assert.equal((await call(ADMIN, '/admin/plans?day=bad')).status, 400);
+  assert.equal((await call(ADMIN, '/admin/visits?day=2026-12-11')).body.summary.visits, 0);
   assert.ok(!JSON.stringify(o.body).includes('9811111111'));
 });
 

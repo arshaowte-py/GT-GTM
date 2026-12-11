@@ -263,11 +263,36 @@ export function createApp({ store, requireUser, now = istNow }) {
     res.set('cache-control', 'private, max-age=3600'); res.type('image/jpeg').send(buf);
   }));
 
-  // Today's plans: localities, planned vs visited vs skipped, and why stops were skipped. No phones.
+  // Field review for one day (default today, at most 60 days back): each rep's plan, every visit with its proof,
+  // and skipped clinics. Clinic names and summaries, never phone numbers.
+  const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+  function reviewDay(q) {
+    const today = istDay(now()), d = String(q.day || '');
+    if (!d) return today;
+    if (!DAY_RE.test(d) || d > today || d < daysAgo(60, now())) return null;
+    return d;
+  }
+  const needsReview = (v) => !!(v.flagged || v.photoStale || !v.photo);
+  const visitRow = (v) => ({ id: v.id, at: v.at, rep: v.repName, name: v.name, area: v.area, zone: v.zone, outcome: v.outcome,
+    lat: v.lat, lng: v.lng, accuracy: v.accuracy ?? null, flagged: !!v.flagged, flagReason: v.flagReason || null, distanceM: v.distanceM ?? null,
+    summary: v.summary || '', tags: (v.tags || []).map((t) => TAGS[t] || t), photo: !!v.photo, photoStale: !!v.photoStale, maps: v.maps || null, review: needsReview(v) });
+
   admin.get('/plans', wrap(async (req, res) => {
-    const plans = await store.plansOn(istDay(now()));
-    res.json({ plans: plans.map((p) => ({ rep: p.repName, areas: p.areas, startedAt: p.startedAt, restarts: p.restarts || 0, ...planSummary(p),
-      skips: p.stops.filter((s) => s.state === 'skipped').map((s) => ({ name: s.name, area: s.area, reason: SKIP_REASONS[s.skipReason] || s.skipReason, note: s.skipNote || '' })) })) });
+    const day = reviewDay(req.query);
+    if (!day) return res.status(400).json({ error: 'invalid_day' });
+    const plans = await store.plansOn(day);
+    res.json({ day, plans: plans.map((p) => ({ rep: p.repName, areas: p.areas, startedAt: p.startedAt, restarts: p.restarts || 0, ...planSummary(p),
+      skips: p.stops.filter((s) => s.state === 'skipped').map((s) => ({ name: s.name, area: s.area, reason: SKIP_REASONS[s.skipReason] || s.skipReason, note: s.skipNote || '', at: s.at || null })) }))
+      .sort((a, b) => a.rep.localeCompare(b.rep)) });
+  }));
+
+  admin.get('/visits', wrap(async (req, res) => {
+    const day = reviewDay(req.query);
+    if (!day) return res.status(400).json({ error: 'invalid_day' });
+    const rows = (await store.visitsOn(day)).sort((a, b) => String(b.at).localeCompare(String(a.at))).map(visitRow);
+    const sum = { visits: rows.length, review: rows.filter((r) => r.review).length, offSite: rows.filter((r) => r.flagged).length,
+      stale: rows.filter((r) => r.photoStale).length, onboarded: rows.filter((r) => r.outcome === 'onboarded').length, interested: rows.filter((r) => r.outcome === 'interested').length };
+    res.json({ day, summary: sum, visits: rows.slice(0, 300) });
   }));
 
   // Invites sent by the team and what was opened. Shows the name the rep typed, never the number.

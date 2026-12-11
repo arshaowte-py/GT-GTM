@@ -25,6 +25,30 @@ export async function demoApi(path, body) {
   if (path === '/admin/reps') return { zones: { pune: ZONES }, reps: reps.map(([name, phone, localities, code]) => ({ name, phone, role: 'rep', active: true, code, zones: [], localities, targets: { visitsPerDay: 15, onboardPerWeek: 5 } })) };
   if (path === '/admin/overview') return { week: '2026-12-07', leaderboard: reps.map(([name, phone, loc], i) => ({ name, phone, today: [6, 9, 3, 5][i], week: [41, 52, 18, 33][i], onboardedWeek: [3, 4, 1, 2][i], interestedWeek: [9, 11, 4, 6][i], flaggedWeek: [0, 1, 4, 0][i], targets: { visitsPerDay: 15, onboardPerWeek: 5 }, lastAt: new Date(now - (i + 1) * 9e5).toISOString(), lastArea: loc[0] })), live: [['Ravi Demo', 'Sample Clinic A', 'Kothrud', 'interested', false, 40], ['Asha Demo', 'Sample Physio B', 'Baner', 'met', false, 25], ['Meera Demo', 'Sample Rehab C', 'Wakad', 'not_met', true, 640]].map(([rep, name, area, outcome, flagged, distanceM], i) => ({ at: new Date(now - (i + 1) * 6e5).toISOString(), rep, name, area, outcome, flagged, distanceM })) };
   if (path === '/admin/invites') return { summary: { sent: 3, anyOpen: 2, play: 2, ios: 0, brochure: 1 }, invites: [['Asha Demo', 'Dr. Sample A', 'solo', 1, 0, 1], ['Ravi Demo', 'Sample Clinic B', 'clinic', 2, 0, 0], ['Asha Demo', 'Dr. Sample C', 'solo', 0, 0, 0]].map(([rep, name, audience, play, ios, brochure], i) => ({ at: new Date(now - (i + 1) * 36e5).toISOString(), rep, name, audience, clicks: { play, ios, brochure } })) };
+  if (path.startsWith('/admin/plans')) return { day: 'demo', plans: [
+    { rep: 'Asha Demo', areas: ['Baner', 'Aundh'], startedAt: new Date(now - 5 * 36e5).toISOString(), restarts: 0, planned: 18, visited: 9, skipped: 2, open: 7, skips: [{ name: 'Sample Physio N', area: 'Baner', reason: 'Closed right now', note: '', at: new Date(now - 3 * 36e5).toISOString() }, { name: 'Sample Clinic O', area: 'Aundh', reason: 'Shut down or moved', note: 'Board says moved to Wakad', at: new Date(now - 2 * 36e5).toISOString() }] },
+    { rep: 'Ravi Demo', areas: ['Kothrud'], startedAt: new Date(now - 6 * 36e5).toISOString(), restarts: 1, planned: 21, visited: 12, skipped: 1, open: 8, skips: [{ name: 'Sample Rehab P', area: 'Kothrud', reason: 'Not a physio clinic', note: '', at: new Date(now - 4 * 36e5).toISOString() }] },
+    { rep: 'Meera Demo', areas: ['Wakad', 'Hinjewadi'], startedAt: new Date(now - 3 * 36e5).toISOString(), restarts: 0, planned: 18, visited: 3, skipped: 0, open: 15, skips: [] }] };
+  if (path.startsWith('/admin/visits')) {
+    const V = [['Ravi Demo', 'Sample Clinic A', 'Kothrud', 'interested', false, 40, false, 'Met Dr. Sample, liked the referral idea. Wants pricing on a call this week.', ['Brochure shared', 'Wants a call back']],
+      ['Asha Demo', 'Sample Physio B', 'Baner', 'onboarded', false, 25, false, 'Owner signed up on the spot with my code. Two physios on staff.', ['Brochure shared', 'Onboarding code shared', 'Met the owner']],
+      ['Meera Demo', 'Sample Rehab C', 'Wakad', 'not_met', true, 640, false, 'Receptionist said doctor comes after 5 pm.', []],
+      ['Asha Demo', 'Sample Spine D', 'Aundh', 'met', false, 60, true, 'Spoke to the junior physio, owner away. Left the brochure.', ['Brochure shared']],
+      ['Ravi Demo', 'Sample Care E', 'Kothrud', 'revisit', false, 30, false, 'Busy with patients, come back Monday morning.', ['Uses another brand']]];
+    const visits = V.map(([rep, name, area, outcome, flagged, distanceM, photoStale, summary, tags], i) => ({ id: 'demo-v' + i, at: new Date(now - (i + 1) * 25e5).toISOString(), rep, name, area, outcome, flagged, flagReason: flagged ? 'too_far' : null, distanceM, accuracy: 15 + i * 4, photo: true, photoStale, summary, tags, maps: 'https://www.google.com/maps?q=18.5' + i + ',73.8' + i, review: flagged || photoStale }));
+    return { day: 'demo', summary: {}, visits };
+  }
   if (path === '/admin/codes') return { set: body.codes.length, unknownPhone: [], invalidCode: [], duplicate: [] };
   return { ok: true };
+}
+
+// A drawn stand-in for a proof photo (no real photo in demo mode).
+export function demoPhoto(id) {
+  const c = document.createElement('canvas'); c.width = 640; c.height = 480; const x = c.getContext('2d');
+  const hue = (Number(String(id).replace(/\D/g, '')) * 47) % 360;
+  x.fillStyle = `hsl(${hue} 25% 62%)`; x.fillRect(0, 0, 640, 480);
+  x.fillStyle = '#f3f0e6'; x.fillRect(120, 90, 400, 120); x.fillStyle = '#131313'; x.font = '600 28px Outfit, sans-serif'; x.fillText('SAMPLE CLINIC', 200, 160);
+  x.fillStyle = 'rgba(19,19,19,.62)'; x.fillRect(0, 390, 640, 90); x.fillStyle = '#FFD100'; x.fillRect(0, 390, 6, 90);
+  x.fillStyle = '#fff'; x.font = '500 18px Outfit, sans-serif'; x.fillText('Sample clinic  •  demo photo', 22, 420); x.fillText('18.55, 73.80  (±15 m)', 22, 452);
+  return c.toDataURL('image/jpeg', 0.8);
 }

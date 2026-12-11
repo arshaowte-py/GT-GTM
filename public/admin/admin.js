@@ -1,10 +1,10 @@
-// Frido Care Field: admin. Three sections: Lead map, Source Lab, Team.
+// Frido Care Field: admin. Four sections: Field (day plans and visit proof), Lead map, Source Lab, Team.
 // Add ?demo=1 to try it with made-up numbers and no sign-in.
 const DEMO = new URLSearchParams(location.search).has('demo');
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => Number(n || 0).toLocaleString('en-IN');
-const S = { tab: 'map', me: null, map: null, metric: 'contacts', sel: null, lab: null, areas: null, runs: null, plan: null, log: '', reps: null, over: null, busy: false };
+const S = { tab: 'field', field: null, fday: '', ffilter: 'all', frep: '', photos: {}, me: null, map: null, metric: 'contacts', sel: null, lab: null, areas: null, runs: null, plan: null, log: '', reps: null, over: null, busy: false };
 
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2600); }
 let getToken = async () => null, demo = null;
@@ -16,6 +16,91 @@ async function api(path, body) {
   return j;
 }
 const fail = (e) => toast(e.status === 403 ? 'Admins only.' : 'That did not work. Try again.');
+
+// ---------- Field: day plans, visit proof, skipped clinics ----------
+const OUTCOME = { met: ['Met', ''], interested: ['Interested', 'ok'], onboarded: ['Onboarded', 'ok'], revisit: ['Revisit', ''], not_met: ['Not met', 'warn'] };
+const FLAG = { too_far: 'Off-site', no_gps: 'No GPS', low_accuracy: 'Weak GPS', clinic_no_location: 'Clinic has no pin' };
+const istToday = () => new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
+const timeOf = (iso) => iso ? new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '';
+function locPill(v) {
+  if (!v.flagged) return `<span class="pillx ok">At clinic${v.distanceM != null ? ', ' + fmt(v.distanceM) + ' m' : ''}</span>`;
+  return `<span class="pillx warn">${esc(FLAG[v.flagReason] || 'Check location')}${v.flagReason === 'too_far' && v.distanceM != null ? ', ' + (v.distanceM >= 1000 ? (v.distanceM / 1000).toFixed(1) + ' km' : fmt(v.distanceM) + ' m') : ''}</span>`;
+}
+function viewField() {
+  const f = S.field;
+  const days = Array.from({ length: 14 }, (_, i) => new Date(Date.now() + 5.5 * 3600000 - i * 86400000).toISOString().slice(0, 10));
+  const head = `<div class="fbar">
+      <label class="pick"><span>Day</span><select data-fday>${days.map((d, i) => `<option value="${d}" ${(S.fday || days[0]) === d ? 'selected' : ''}>${i === 0 ? 'Today' : i === 1 ? 'Yesterday' : new Date(d + 'T06:00:00Z').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}</option>`).join('')}</select></label>
+      ${f ? `<label class="pick"><span>Rep</span><select data-frep><option value="">Everyone</option>${[...new Set([...f.plans.map((p) => p.rep), ...f.visits.map((v) => v.rep)])].filter(Boolean).sort().map((r) => `<option ${S.frep === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></label>` : ''}
+      <button class="btn light sm" data-act="freload">Refresh</button></div>`;
+  if (!f) return head + '<div class="sk" style="height:520px"></div>';
+  const byRep = (x) => !S.frep || x.rep === S.frep;
+  const plans = f.plans.filter(byRep), allV = f.visits.filter(byRep);
+  const visits = S.ffilter === 'review' ? allV.filter((v) => v.review) : allV;
+  const skips = plans.flatMap((p) => p.skips.map((k) => ({ ...k, rep: p.rep })));
+  const tot = plans.reduce((a, p) => ({ planned: a.planned + p.planned, visited: a.visited + p.visited, skipped: a.skipped + p.skipped }), { planned: 0, visited: 0, skipped: 0 });
+  const review = allV.filter((v) => v.review).length;
+  return `${head}
+  <div class="kpis wide">
+    <div class="kpi"><b>${plans.length}</b><span>Reps started</span></div>
+    <div class="kpi"><b>${fmt(allV.length)}</b><span>Visits</span></div>
+    <div class="kpi"><b>${tot.planned ? Math.round(100 * tot.visited / tot.planned) + '%' : '–'}</b><span>Plan done</span></div>
+    <div class="kpi"><b>${allV.filter((v) => v.outcome === 'onboarded').length}</b><span>Onboarded</span></div>
+    <div class="kpi"><b>${allV.filter((v) => v.outcome === 'interested').length}</b><span>Interested</span></div>
+    <div class="kpi ${review ? 'warn' : ''}"><b>${review}</b><span>To review</span></div>
+  </div>
+  <section class="panel"><h2>Day plans</h2><div class="sub">The areas each rep picked, and how much of their list they covered. Change counts how often they switched area.</div><div class="scroll"><table>
+    <tr><th>Rep</th><th>Areas</th><th>Started</th><th style="width:28%">Progress</th><th class="r">Planned</th><th class="r">Visited</th><th class="r">Skipped</th><th class="r">Left</th><th class="r">Changes</th></tr>
+    ${plans.map((p) => { const pc = p.planned ? Math.round(100 * p.visited / p.planned) : 0; const sk = p.planned ? Math.round(100 * p.skipped / p.planned) : 0;
+      return `<tr><td><b>${esc(p.rep)}</b></td><td>${esc(p.areas.join(', '))}</td><td>${esc(timeOf(p.startedAt))}</td>
+      <td><div class="prog" title="${pc}% visited, ${sk}% skipped"><i style="width:${pc}%"></i><i class="sk2" style="width:${sk}%"></i></div></td>
+      <td class="r">${p.planned}</td><td class="r">${p.visited}</td><td class="r">${p.skipped ? `<span class="pillx warn">${p.skipped}</span>` : 0}</td><td class="r">${p.open}</td><td class="r">${p.restarts || 0}</td></tr>`; }).join('') || `<tr><td colspan="9" class="muted">No rep started a day plan${S.frep ? ' for this rep' : ''}.</td></tr>`}
+  </table></div></section>
+  <section class="panel"><div class="phead"><div><h2>Visits</h2><div class="sub">Newest first. To review: off-site, no GPS, or a photo taken long before the location was read.</div></div>
+    <div class="seg" role="group" aria-label="Which visits"><button data-ffilter="all" aria-pressed="${S.ffilter === 'all'}">All ${allV.length}</button><button data-ffilter="review" aria-pressed="${S.ffilter === 'review'}">To review ${review}</button></div></div>
+    <div class="vgrid">${visits.map((v) => `<article class="vcard ${v.review ? 'rev' : ''}">
+      <button class="thumb" ${v.photo ? `data-photo="${esc(v.id)}"` : 'disabled'} aria-label="${v.photo ? 'Open the photo of ' + esc(v.name) : 'No photo'}">${v.photo ? (S.photos[v.id] ? `<img src="${S.photos[v.id]}" alt="">` : `<span class="ph" data-need="${esc(v.id)}"></span>`) : '<span class="nop">No photo</span>'}</button>
+      <div class="vbody">
+        <div class="vtop"><b>${esc(v.name || 'Clinic')}</b><span class="muted">${esc(timeOf(v.at))}</span></div>
+        <div class="muted vsub">${esc(v.rep)}  •  ${esc(v.area || '')}</div>
+        <div class="pills"><span class="pillx ${(OUTCOME[v.outcome] || [])[1] || ''}">${esc((OUTCOME[v.outcome] || [v.outcome])[0])}</span>${locPill(v)}${v.photoStale ? '<span class="pillx warn">Old photo</span>' : ''}</div>
+        ${v.summary ? `<p class="vsum">${esc(v.summary)}</p>` : ''}
+        ${v.tags.length ? `<div class="vtags">${v.tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
+        ${v.maps ? `<a class="link" href="${esc(v.maps)}" target="_blank" rel="noopener">Where the photo was taken${v.accuracy ? ` (±${fmt(v.accuracy)} m)` : ''}</a>` : '<span class="muted small">No location</span>'}
+      </div></article>`).join('') || `<p class="muted">${S.ffilter === 'review' ? 'Nothing to review.' : 'No visits on this day.'}</p>`}</div></section>
+  <section class="panel"><h2>Skipped clinics</h2><div class="sub">Shut down, not found and not a physio clinic usually mean the lead data needs fixing.</div><div class="scroll"><table>
+    <tr><th>Time</th><th>Rep</th><th>Clinic</th><th>Area</th><th>Reason</th><th>Note</th></tr>
+    ${skips.map((k) => `<tr><td>${esc(timeOf(k.at))}</td><td>${esc(k.rep)}</td><td>${esc(k.name)}</td><td>${esc(k.area)}</td><td><span class="pillx ${/Shut|find|Not a/.test(k.reason) ? 'bad' : ''}">${esc(k.reason)}</span></td><td>${esc(k.note) || '<span class="muted">–</span>'}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No clinics skipped.</td></tr>'}
+  </table></div></section>`;
+}
+// Photos need the admin's sign-in, so they are fetched with the token and shown from memory.
+async function photoUrl(id) {
+  if (S.photos[id]) return S.photos[id];
+  if (DEMO) { demo = demo || await import('/admin/demo.js'); return (S.photos[id] = demo.demoPhoto(id)); }
+  const r = await fetch('/api/admin/proof/' + encodeURIComponent(id), { headers: { authorization: 'Bearer ' + (await getToken()) } });
+  if (!r.ok) throw new Error('photo');
+  return (S.photos[id] = URL.createObjectURL(await r.blob()));
+}
+function fillThumbs() {
+  document.querySelectorAll('[data-need]').forEach((el) => {
+    const id = el.dataset.need; el.removeAttribute('data-need');
+    photoUrl(id).then((u) => { el.outerHTML = `<img src="${u}" alt="">`; }).catch(() => { el.outerHTML = '<span class="nop">Photo missing</span>'; });
+  });
+}
+async function openPhoto(id) {
+  const v = S.field?.visits.find((x) => x.id === id); if (!v) return;
+  const box = $('#lightbox'); box.hidden = false;
+  box.innerHTML = `<div class="lb-in"><button class="lb-x" data-act="lbclose" aria-label="Close">×</button><div class="lb-img"><span class="muted">Loading photo…</span></div>
+    <div class="lb-cap"><b>${esc(v.name)}</b><span>${esc(v.rep)}, ${esc(timeOf(v.at))}  •  ${esc((OUTCOME[v.outcome] || [v.outcome])[0])}</span>${v.maps ? `<a class="link" href="${esc(v.maps)}" target="_blank" rel="noopener">Open in Google Maps</a>` : ''}</div></div>`;
+  try { const u = await photoUrl(id); $('.lb-img', box).innerHTML = `<img src="${u}" alt="Proof photo, ${esc(v.name)}">`; }
+  catch { $('.lb-img', box).innerHTML = '<span class="muted">The photo could not be loaded.</span>'; }
+}
+async function loadField() {
+  const day = S.fday || istToday();
+  try { const [p, v] = await Promise.all([api('/admin/plans?day=' + day), api('/admin/visits?day=' + day)]); S.field = { plans: p.plans, visits: v.visits, summary: v.summary }; }
+  catch (e) { fail(e); }
+  if (S.tab === 'field') render();
+}
 
 // ---------- Lead map ----------
 const ZONE_COL = { West: '#2F6FDE', North: '#18AA41', East: '#C96A00', South: '#8E3BD1', Central: '#131313' };
@@ -142,20 +227,25 @@ function viewTeam() {
 }
 
 // ---------- shell ----------
-const TABS = [['map', 'Lead map'], ['lab', 'Source Lab'], ['team', 'Team']];
+const TABS = [['field', 'Field'], ['map', 'Lead map'], ['lab', 'Source Lab'], ['team', 'Team']];
 function render() {
-  const body = { map: viewMap, lab: viewLab, team: viewTeam }[S.tab]();
+  const body = { field: viewField, map: viewMap, lab: viewLab, team: viewTeam }[S.tab]();
   $('#app').innerHTML = `<header class="top"><div class="brand"><img src="/icon.svg" alt="">Frido Care Field<span class="muted" style="font-weight:400">Admin</span></div>
     <nav class="tabs">${TABS.map(([id, l]) => `<button data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${l}</button>`).join('')}</nav>
     ${DEMO ? '<span class="pillx warn">Sample data</span>' : '<button class="link" data-act="signout">Sign out</button>'}</header>${body}`;
+  if (S.tab === 'field') fillThumbs();
 }
 async function loadMap() { try { S.map = await api('/admin/map'); } catch (e) { fail(e); } if (S.tab === 'map') render(); }
 async function loadLab() { try { [S.lab, S.areas, S.runs] = await Promise.all([api('/lab'), api('/lab/areas').then((r) => r.areas), api('/lab/runs').then((r) => r.runs)]); } catch (e) { fail(e); } if (S.tab === 'lab') render(); }
 async function loadTeam() { try { [S.reps, S.over, S.inv] = await Promise.all([api('/admin/reps'), api('/admin/overview'), api('/admin/invites')]); } catch (e) { fail(e); } if (S.tab === 'team') render(); }
-const LOAD = { map: () => S.map || loadMap(), lab: () => S.lab || loadLab(), team: loadTeam };
+const LOAD = { field: () => S.field || loadField(), map: () => S.map || loadMap(), lab: () => S.lab || loadLab(), team: loadTeam };
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-tab],[data-metric],[data-area],[data-act]'); if (!t) return;
+  const t = e.target.closest('[data-tab],[data-metric],[data-area],[data-act],[data-ffilter],[data-photo]'); if (!t) return;
+  if (t.dataset.ffilter) { S.ffilter = t.dataset.ffilter; render(); return; }
+  if (t.dataset.photo) { openPhoto(t.dataset.photo); return; }
+  if (t.dataset.act === 'lbclose' || t.id === 'lightbox') { $('#lightbox').hidden = true; return; }
+  if (t.dataset.act === 'freload') { S.field = null; render(); loadField(); return; }
   if (t.dataset.tab) { S.tab = t.dataset.tab; render(); LOAD[S.tab](); }
   else if (t.dataset.metric) { S.metric = t.dataset.metric; render(); }
   else if (t.dataset.area) { S.sel = S.sel === t.dataset.area ? null : t.dataset.area; render(); }
@@ -163,6 +253,11 @@ document.addEventListener('click', (e) => {
   else if (t.dataset.act === 'scout') scout();
   else if (t.dataset.act === 'signout') signOut();
 });
+document.addEventListener('change', (e) => {
+  if (e.target.matches('[data-fday]')) { S.fday = e.target.value; S.frep = ''; S.field = null; render(); loadField(); }
+  else if (e.target.matches('[data-frep]')) { S.frep = e.target.value; render(); }
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#lightbox') && !$('#lightbox').hidden) $('#lightbox').hidden = true; });
 document.addEventListener('submit', async (e) => {
   const f = e.target; e.preventDefault();
   try {
@@ -204,7 +299,7 @@ function codeStep(ph, conf, err = '') {
   $('#si').addEventListener('submit', async (e) => { e.preventDefault(); e.stopImmediatePropagation(); $('#go').disabled = true; try { await conf.confirm($('#v').value.replace(/\D/g, '')); } catch { codeStep(ph, conf, 'That code is not right. Try again.'); } }, true);
 }
 async function start() {
-  if (DEMO) { render(); loadMap(); return; }
+  if (DEMO) { render(); loadField(); return; }
   try { await loadScript('/__/firebase/10.14.1/firebase-app-compat.js'); await loadScript('/__/firebase/10.14.1/firebase-auth-compat.js'); await loadScript('/__/firebase/init.js'); }
   catch { signin('phone', '', 'Sign-in could not load. Check your internet and reload.'); return; }
   fb = window.firebase.auth(); getToken = () => fb.currentUser.getIdToken(); signOut = () => fb.signOut();
@@ -212,7 +307,7 @@ async function start() {
     if (!u) return phoneStep();
     try { S.me = await api('/me'); } catch { await fb.signOut(); return phoneStep('', 'This number is not registered.'); }
     if (S.me.role !== 'admin') { await fb.signOut(); return phoneStep('', 'This page is for admins. Use the rep app instead.'); }
-    render(); loadMap();
+    render(); loadField();
   });
 }
 start();

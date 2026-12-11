@@ -118,3 +118,49 @@ textarea.bulk { width: 100%; min-height: 96px; border: 1px solid var(--line); bo
 @media (max-width: 640px) { .vcard { grid-template-columns: 96px 1fr; } .thumb { width: 96px; height: 96px; } .vgrid { grid-template-columns: 1fr; } }
 .phead h2 { font-size: 18px; font-weight: 600; margin-bottom: 4px; }
 .phead .sub { color: var(--ink-3); font-size: 14px; margin-bottom: 14px; }
+
+/* ---------- maps ---------- */
+.mpin { width: 30px; height: 30px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: #FFD100; border: 2px solid #131313; display: grid; place-items: center; box-shadow: 0 2px 6px rgba(19, 19, 19, .3); }
+.mpin b { transform: rotate(45deg); font: 700 12px Outfit, sans-serif; color: #131313; }
+.mpin.done { background: #18AA41; border-color: #fff; } .mpin.done b { color: #fff; }
+.mpin.skip { background: #9AA0A6; border-color: #fff; } .mpin.skip b { color: #fff; }
+.leaflet-container { font-family: Outfit, system-ui, sans-serif; }
+.lmap { height: 600px; border-radius: 12px; margin-top: 12px; background: var(--grey); }
+.lm-bub { display: grid; place-items: center; border-radius: 50%; color: #fff; font: 600 12px Outfit, sans-serif; border: 2px solid #fff; box-shadow: 0 2px 6px rgba(19, 19, 19, .25); cursor: pointer; }
+.lm-bub.on { border-color: #131313; }
+
+/* ---------- beat plans ---------- */
+.bp { display: grid; grid-template-columns: 320px 1fr; gap: 16px; align-items: start; }
+@media (max-width: 960px) { .bp { grid-template-columns: 1fr; } }
+.bp-side { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; }
+.bp-days { display: flex; flex-wrap: wrap; gap: 6px; }
+.bp-days button, .chipx { min-height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); font-size: 13.500px; font-weight: 500; background: var(--paper); }
+.bp-days button[aria-pressed="true"], .chipx[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+.bp-reps { display: grid; gap: 6px; }
+.bp-rep { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: var(--grey); border-radius: 12px; padding: 10px 12px; text-align: left; border: 1.5px solid transparent; }
+.bp-rep b { display: block; font-weight: 600; }
+.bp-rep small { color: var(--ink-3); font-size: 12.500px; display: block; }
+.bp-rep[aria-pressed="true"] { border-color: var(--yellow); background: var(--yellow-soft); }
+.bp-zone { margin-top: 8px; } .bp-zone small { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.bp-zone > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.bp-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.bp-head h2 { font-size: 20px; font-weight: 600; }
+.bp-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.bp-grid { display: grid; grid-template-columns: 1fr 340px; gap: 12px; margin-top: 12px; }
+@media (max-width: 1200px) { .bp-grid { grid-template-columns: 1fr; } }
+.bpmap { height: 620px; border-radius: 12px; background: var(--grey); }
+.bp-route { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; align-content: start; max-height: 620px; overflow: auto; }
+.bp-route li { display: grid; grid-template-columns: 30px 1fr auto; gap: 8px; align-items: center; background: var(--grey); border-radius: 10px; padding: 8px 10px; }
+.bp-route .n { width: 28px; height: 28px; border-radius: 50%; background: var(--yellow); display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+.bp-route b { display: block; font-weight: 600; font-size: 14px; line-height: 1.25; }
+.bp-route small { color: var(--ink-3); font-size: 12px; }
+.bp-route .acts { display: flex; gap: 2px; }
+.bp-route .acts button { width: 28px; height: 28px; border-radius: 8px; font-size: 14px; color: var(--ink-2); }
+.bp-route .acts button:hover:not([disabled]) { background: var(--paper); }
+.bp-route .acts button[disabled] { opacity: .25; }
+.bp-empty { min-height: 300px; }
+.note-line.ok { background: var(--green-soft); color: var(--green-text); }
+.bp > .panel { margin-top: 0; }
+.bp-head .sub { color: var(--ink-3); font-size: 14px; margin-top: 2px; }
+/* Soften the street map so pins and circles stand out. */
+.osm-soft { filter: grayscale(.85) contrast(.9) brightness(1.06); }

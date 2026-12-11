@@ -1,7 +1,7 @@
 // GT-GTM API. Every route needs a signed-in, registered phone (auth.js). /api/admin and /api/lab need role admin.
 import express from 'express';
 import { requireAdmin } from './auth.js';
-import { buildBeat, inPatch, blockReason, placeOf, patchAreas, suggestAreas, nearbyStops, sequence } from './beat.js';
+import { buildBeat, inPatch, blockReason, placeOf, patchAreas, suggestAreas, nearbyStops, sequence, candidates } from './beat.js';
 import { validateVisit, buildVisit, contactIdOfStop, leaderboard, weekStart, OUTCOMES, TAGS, visitIdOf, photoPathOf } from './visits.js';
 import { makePlan, appendStops, markStop, takenByOthers, ownStops, stopsForRep, planSummary, validateStart, validateSkip, SKIP_REASONS } from './dayplan.js';
 import { areaCoverage, haveFor, scoutedForPlanner, leadMap } from './coverage.js';
@@ -10,6 +10,7 @@ import { phoneId, maskPhone } from './phone.js';
 import { repGame, weeklyBoard, visitPoints } from './game.js';
 import { cleanCode, storeLinks, shortLink, inviteMessage, whatsappUrl, platformOf, landingHtml, CODE_RE, AUDIENCES, KINDS, INVITE_ID_RE, cleanName, inviteText, inviteWhatsapp, inviteTarget } from './invite.js';
 import { randomBytes } from 'node:crypto';
+import { distanceM, directionsUrl } from './geo.js';
 
 const istNow = () => new Date().toISOString();
 const istDay = (iso = istNow()) => new Date(Date.parse(iso) + 5.5 * 3600000).toISOString().slice(0, 10);
@@ -75,6 +76,7 @@ export function createApp({ store, requireUser, now = istNow }) {
     if (!chk.ok) return res.status(400).json({ error: 'invalid_' + chk.error });
     const { areas, start } = chk.value;
     const ctx = await dayContext(req.user);
+    if (ctx.plan?.assignedBy && ctx.plan.stops.some((s) => s.state === 'open')) return res.status(409).json({ error: 'plan_assigned' });
     const done = new Set((await store.visitsByRep(req.user.id)).filter((v) => v.day === ctx.today).map((v) => v.stopId));
     const kept = new Set((ctx.plan?.stops || []).filter((s) => s.state !== 'open').map((s) => s.stopId));
     const exclude = new Set([...ctx.taken, ...done, ...kept]);
@@ -119,7 +121,8 @@ export function createApp({ store, requireUser, now = istNow }) {
     const v = chk.value;
     const c = await store.contact(contactIdOfStop(v.stopId));
     // A rep may only report on clinics in their own patch, and never on blocked contacts.
-    if (!c || !inPatch(c, req.user) || blockReason(c)) return res.status(403).json({ error: 'not_your_clinic' });
+    const onPlan = !!(await store.plan(req.user.id, today))?.stops?.some((s) => s.stopId === v.stopId && s.state === 'open');
+    if (!c || !(onPlan || inPatch(c, req.user)) || blockReason(c)) return res.status(403).json({ error: 'not_your_clinic' });
     const bi = v.stopId.includes('#b') ? Number(v.stopId.split('#b')[1]) : -1;
     const b = bi >= 0 ? (c.branches || [])[bi] : null;
     if (bi >= 0 && !b) return res.status(400).json({ error: 'invalid_stopId' });
@@ -265,7 +268,6 @@ export function createApp({ store, requireUser, now = istNow }) {
 
   // Field review for one day (default today, at most 60 days back): each rep's plan, every visit with its proof,
   // and skipped clinics. Clinic names and summaries, never phone numbers.
-  const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
   function reviewDay(q) {
     const today = istDay(now()), d = String(q.day || '');
     if (!d) return today;
@@ -276,6 +278,75 @@ export function createApp({ store, requireUser, now = istNow }) {
   const visitRow = (v) => ({ id: v.id, at: v.at, rep: v.repName, name: v.name, area: v.area, zone: v.zone, outcome: v.outcome,
     lat: v.lat, lng: v.lng, accuracy: v.accuracy ?? null, flagged: !!v.flagged, flagReason: v.flagReason || null, distanceM: v.distanceM ?? null,
     summary: v.summary || '', tags: (v.tags || []).map((t) => TAGS[t] || t), photo: !!v.photo, photoStale: !!v.photoStale, maps: v.maps || null, review: needsReview(v) });
+
+  // ---------- Beat planner: an admin designs a rep's day and assigns it ----------
+  // Today or up to 14 days ahead. The pool is every open clinic in the chosen localities that no other rep holds
+  // that day, with no phone numbers; the suggestion is the best-scored ones in route order.
+  const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+  const PLAN_DAYS = 14;
+  function planDay(d) {
+    const today = istDay(now()), max = istDay(new Date(Date.parse(now()) + PLAN_DAYS * 86400000).toISOString());
+    d = String(d || today);
+    return DAY_RE.test(d) && d >= today && d <= max ? d : null;
+  }
+  const ALL_AREAS = Object.values(ZONES.pune).flat();
+  const poolRow = (s) => ({ stopId: s.stopId, name: s.name, address: s.address, area: s.area, zone: s.zone, lat: s.lat, lng: s.lng,
+    segment: s.segment, mobile: s.phones.length > 0, lastVisit: s.lastVisit, revisitDue: s.revisitDue, score: s.score });
+  async function beatContext(repId, day, areas) {
+    const [reps, contacts, visits, plans] = await Promise.all([store.reps(), store.contacts(), store.visitsSince(daysAgo(60, now())), store.plansOn(day)]);
+    const rep = reps.find((r) => r.id === repId && r.active !== false);
+    if (!rep) return null;
+    const plan = plans.find((p) => p.repId === repId) || null;
+    const exclude = new Set([...takenByOthers(plans, repId), ...(plan?.stops || []).filter((s) => s.state !== 'open').map((s) => s.stopId)]);
+    const pool = candidates(contacts, { localities: areas }, { visits, today: day, areas, exclude });
+    return { rep, plan, pool, plans };
+  }
+
+  admin.get('/beat', wrap(async (req, res) => {
+    const day = planDay(req.query.day);
+    if (!day) return res.status(400).json({ error: 'invalid_day' });
+    const reps = (await store.reps()).filter((r) => r.active !== false && r.role !== 'admin');
+    const plans = await store.plansOn(day);
+    const board = reps.map((r) => { const p = plans.find((x) => x.repId === r.id); return { id: r.id, name: r.name || maskPhone(r.id), localities: r.localities || [], target: r.targets?.visitsPerDay || 15, plan: p ? { ...planSummary(p), assigned: !!p.assignedBy } : null }; })
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const repId = String(req.query.rep || '');
+    if (!repId) return res.json({ day, reps: board });
+    const areas = String(req.query.areas || '').split(',').map((a) => a.trim()).filter((a) => ALL_AREAS.includes(a)).slice(0, 6);
+    const rep = board.find((r) => r.id === repId);
+    if (!rep) return res.status(404).json({ error: 'unknown_rep' });
+    const use = areas.length ? areas : rep.localities.filter((a) => ALL_AREAS.includes(a));
+    const ctx = await beatContext(repId, day, use);
+    const plan = ctx.plan;
+    const size = Math.max(rep.target, 5) + 3;
+    const suggest = sequence([...ctx.pool].sort((a, b) => b.score - a.score || a.name.localeCompare(b.name)).slice(0, size), null).map((s) => s.stopId);
+    res.json({ day, reps: board, rep, areas: use, pool: ctx.pool.map(poolRow), suggest,
+      plan: plan ? { ...planSummary(plan), stops: plan.stops.map(({ phones, ...s }) => s) } : null });
+  }));
+
+  admin.post('/beat', wrap(async (req, res) => {
+    const b = req.body || {};
+    const day = planDay(b.day);
+    if (!day) return res.status(400).json({ error: 'invalid_day' });
+    const areas = [...new Set((Array.isArray(b.areas) ? b.areas : []).map(String))].filter((a) => ALL_AREAS.includes(a)).slice(0, 6);
+    const ids = [...new Set((Array.isArray(b.stopIds) ? b.stopIds : []).map(String))].slice(0, 40);
+    if (!areas.length) return res.status(400).json({ error: 'invalid_areas' });
+    if (!ids.length) return res.status(400).json({ error: 'no_stops' });
+    const ctx = await beatContext(String(b.repId || ''), day, areas);
+    if (!ctx) return res.status(404).json({ error: 'unknown_rep' });
+    const byId = new Map(ctx.pool.map((s) => [s.stopId, s]));
+    const missing = ids.filter((id) => !byId.has(id));
+    if (missing.length) return res.status(409).json({ error: 'stops_unavailable', missing });
+    let kmTotal = 0, prev = null;
+    const stops = ids.map((id) => byId.get(id)).map((s) => {
+      if (prev && s.lat != null && prev.lat != null) kmTotal += distanceM(prev, s) / 1000;
+      if (s.lat != null) prev = s;
+      return { ...s, directions: directionsUrl(s), kmFromStart: Math.round(kmTotal * 10) / 10 };
+    });
+    const plan = { ...makePlan({ repId: ctx.rep.id, repName: ctx.rep.name || '', day, areas, start: null, stops, at: now(), prev: ctx.plan }),
+      assignedBy: req.user.name || maskPhone(req.user.id), assignedAt: now() };
+    await store.savePlan(plan);
+    res.json({ ok: true, plan: planSummary(plan), km: Math.round(kmTotal * 10) / 10 });
+  }));
 
   admin.get('/plans', wrap(async (req, res) => {
     const day = reviewDay(req.query);

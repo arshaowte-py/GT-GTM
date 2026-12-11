@@ -71,6 +71,7 @@ export function planSummary(plan) {
     areas: plan?.areas || [], startedAt: plan?.startedAt || null, planned: st.length,
     visited: st.filter((s) => s.state === 'visited').length, skipped: st.filter((s) => s.state === 'skipped').length,
     open: st.filter((s) => s.state === 'open').length,
+    ...(plan?.assignedBy ? { assigned: true, assignedBy: plan.assignedBy } : {}),
   };
 }
 

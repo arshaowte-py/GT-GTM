@@ -6,6 +6,10 @@ import { kvFromFirestore } from './firestore-kv.js';
 
 const FIELDS = ['segment', 'org_name', 'name', 'address', 'city', 'area', 'zone', 'lat', 'lng', 'phones', 'dnc', 'status', 'branches'];
 const CACHE_MS = 5 * 60 * 1000;
+// Sheet imports stored lat/lng as text. Read them as numbers so maps, routes and check-in distances work.
+const num = (v) => { const n = typeof v === 'number' ? v : parseFloat(String(v ?? '').trim()); return Number.isFinite(n) ? n : null; };
+export const fixContact = (d) => ({ ...d, lat: num(d.lat), lng: num(d.lng),
+  ...(Array.isArray(d.branches) ? { branches: d.branches.map((b) => ({ ...b, lat: num(b?.lat), lng: num(b?.lng) })) } : {}) });
 let cache = null;
 
 const bucket = () => (process.env.GT_PROOF_BUCKET ? getStorage(app()).bucket(process.env.GT_PROOF_BUCKET) : getStorage(app()).bucket());
@@ -18,7 +22,7 @@ export function makeStore() {
     async contacts({ fresh = false } = {}) {
       if (!fresh && cache && Date.now() - cache.at < CACHE_MS) return cache.rows;
       const snap = await db().collection(COL.contacts).select(...FIELDS).get();
-      const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const rows = snap.docs.map((d) => fixContact({ id: d.id, ...d.data() }));
       cache = { at: Date.now(), rows };
       return rows;
     },
@@ -26,7 +30,7 @@ export function makeStore() {
 
     async contact(id) {
       const s = await db().collection(COL.contacts).doc(id).get();
-      return s.exists ? { id: s.id, ...s.data() } : null;
+      return s.exists ? fixContact({ id: s.id, ...s.data() }) : null;
     },
 
     async visitsSince(day) {

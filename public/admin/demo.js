@@ -38,6 +38,16 @@ export async function demoApi(path, body) {
     const visits = V.map(([rep, name, area, outcome, flagged, distanceM, photoStale, summary, tags], i) => ({ id: 'demo-v' + i, at: new Date(now - (i + 1) * 25e5).toISOString(), rep, name, area, outcome, flagged, flagReason: flagged ? 'too_far' : null, distanceM, accuracy: 15 + i * 4, photo: true, photoStale, summary, tags, maps: 'https://www.google.com/maps?q=18.5' + i + ',73.8' + i, review: flagged || photoStale }));
     return { day: 'demo', summary: {}, visits };
   }
+  if (path.startsWith('/admin/beat') && !body) {
+    const q = new URLSearchParams(path.split('?')[1] || ''), day = q.get('day') || new Date(Date.now() + 198e5).toISOString().slice(0, 10);
+    const board = reps.map(([name, phone, localities], i) => ({ id: 'r' + i, name, localities, target: 15, plan: i === 1 ? { planned: 14, visited: 5, skipped: 1, open: 8, assigned: true } : null }));
+    const rep = board.find((r) => r.id === q.get('rep'));
+    if (!rep) return { day, reps: board };
+    const areas = q.get('areas') ? q.get('areas').split(',') : rep.localities;
+    const pool = areas.flatMap((a) => { const [la, ln] = LL[a] || [18.52, 73.85]; return Array.from({ length: 9 }, (_, k) => ({ stopId: a + k, name: `Sample Physio ${a} ${k + 1}`, area: a, zone: zoneOf(a), lat: la + (rnd() - .5) * .022, lng: ln + (rnd() - .5) * .022, mobile: rnd() > .1, revisitDue: rnd() > .85, lastVisit: null, score: 50 })); });
+    return { day, reps: board, rep, areas, pool, suggest: pool.slice(0, 12).map((s) => s.stopId), plan: null };
+  }
+  if (path === '/admin/beat') return { ok: true, plan: { planned: body.stopIds.length, visited: 0, skipped: 0, open: body.stopIds.length, assigned: true }, km: 6.2 };
   if (path === '/admin/codes') return { set: body.codes.length, unknownPhone: [], invalidCode: [], duplicate: [] };
   return { ok: true };
 }

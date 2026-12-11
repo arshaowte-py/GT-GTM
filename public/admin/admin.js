@@ -1,10 +1,12 @@
 // Frido Care Field: admin. Four sections: Field (day plans and visit proof), Lead map, Source Lab, Team.
 // Add ?demo=1 to try it with made-up numbers and no sign-in.
+import { planner } from './planner.js';
+import { leaflet, makeMap } from './maps.js';
 const DEMO = new URLSearchParams(location.search).has('demo');
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => Number(n || 0).toLocaleString('en-IN');
-const S = { tab: 'field', field: null, fday: '', ffilter: 'all', frep: '', photos: {}, me: null, map: null, metric: 'contacts', sel: null, lab: null, areas: null, runs: null, plan: null, log: '', reps: null, over: null, busy: false };
+const S = { tab: 'plans', field: null, fday: '', ffilter: 'all', frep: '', photos: {}, me: null, map: null, metric: 'contacts', sel: null, lab: null, areas: null, runs: null, plan: null, log: '', reps: null, over: null, busy: false };
 
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2600); }
 let getToken = async () => null, demo = null;
@@ -106,24 +108,35 @@ async function loadField() {
 const ZONE_COL = { West: '#2F6FDE', North: '#18AA41', East: '#C96A00', South: '#8E3BD1', Central: '#131313' };
 const METRICS = { contacts: 'All contacts', uncalled: 'Uncalled mobiles', visited: 'Visited', converted: 'Converted' };
 const STAGES = ['Not called', 'Attempted', 'Connected', 'Meeting', 'Converted'];
+const STAGE_COL = ['#9AA0A6', '#C96A00', '#2F6FDE', '#8E3BD1', '#18AA41'];
+let leadLayers = null;
+async function mountLeadMap() {
+  const el = document.getElementById('leadmap'), m = S.map; if (!el || !m) return;
+  let L; try { L = await leaflet(); } catch { el.innerHTML = '<p class="muted" style="padding:20px">The map could not load. Check your internet.</p>'; return; }
+  if (!document.body.contains(el)) return;
+  const map = makeMap(L, el, { zoom: 11 });
+  if (leadLayers) leadLayers.remove();
+  leadLayers = L.layerGroup().addTo(map);
+  for (const p of m.points) L.circleMarker([p[0], p[1]], { radius: 3, stroke: false, fillColor: STAGE_COL[p[3]] || '#9AA0A6', fillOpacity: .75 }).addTo(leadLayers);
+  const max = Math.max(1, ...m.areas.map((a) => a[S.metric]));
+  for (const a of [...m.areas].sort((x, y) => y[S.metric] - x[S.metric])) {
+    const v = a[S.metric]; if (!v) continue;
+    const d = Math.round(22 + 40 * Math.sqrt(v / max));
+    const icon = L.divIcon({ className: '', iconSize: [d, d], iconAnchor: [d / 2, d / 2], html: `<div class="lm-bub ${S.sel === a.area ? 'on' : ''}" style="width:${d}px;height:${d}px;background:${ZONE_COL[a.zone] || '#888'}cc">${fmt(v)}</div>` });
+    L.marker([a.lat, a.lng], { icon, riseOnHover: true }).bindTooltip(`${esc(a.area)}: ${fmt(v)} ${esc(METRICS[S.metric].toLowerCase())}`).on('click', () => { S.sel = S.sel === a.area ? null : a.area; render(); }).addTo(leadLayers);
+  }
+  if (!el._fitted) { map.setView([18.53, 73.85], 11); el._fitted = 1; }
+  setTimeout(() => map.invalidateSize(), 0);
+}
 function viewMap() {
   const m = S.map; if (!m) return '<div class="sk" style="height:520px"></div>';
-  const W = 1000, H = 720, P = 60;
-  const lats = m.areas.map((a) => a.lat), lngs = m.areas.map((a) => a.lng);
-  const x0 = Math.min(...lngs, 73.73), x1 = Math.max(...lngs, 73.99), y0 = Math.min(...lats, 18.45), y1 = Math.max(...lats, 18.65);
-  const X = (lng) => P + (lng - x0) / (x1 - x0) * (W - 2 * P), Y = (lat) => H - P - (lat - y0) / (y1 - y0) * (H - 2 * P);
-  const max = Math.max(1, ...m.areas.map((a) => a[S.metric]));
-  const R = (v) => v ? 6 + 24 * Math.sqrt(v / max) : 0;
   const t = m.totals, sel = m.areas.find((a) => a.area === S.sel);
   const stMax = Math.max(1, ...t.byStage);
   return `<div class="grid2">
-    <section class="panel"><h2>Lead map, ${esc(m.city)}</h2><div class="sub">One circle per locality. Size shows the number picked below. Small dots are clinics with an exact location.</div>
+    <section class="panel"><h2>Lead map, ${esc(m.city)}</h2><div class="sub">One circle per locality, sized by the number picked below; click one for its numbers. Small dots are clinics with an exact location, coloured by funnel stage.</div>
       <div class="seg" role="group" aria-label="What the circles show">${Object.entries(METRICS).map(([k, l]) => `<button data-metric="${k}" aria-pressed="${S.metric === k}">${l}</button>`).join('')}</div>
-      <div class="mapwrap"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Contacts by locality">
-        ${m.points.map((p) => `<circle cx="${X(p[1]).toFixed(1)}" cy="${Y(p[0]).toFixed(1)}" r="2.200" fill="#131313" opacity=".28"/>`).join('')}
-        ${[...m.areas].sort((a, b) => b[S.metric] - a[S.metric]).map((a) => { const r = R(a[S.metric]); return r ? `<circle class="bub ${S.sel === a.area ? 'on' : ''}" data-area="${esc(a.area)}" cx="${X(a.lng).toFixed(1)}" cy="${Y(a.lat).toFixed(1)}" r="${r.toFixed(1)}" fill="${ZONE_COL[a.zone] || '#888'}"><title>${esc(a.area)}: ${fmt(a[S.metric])}</title></circle>${r > 13 ? `<text class="n" x="${X(a.lng).toFixed(1)}" y="${(Y(a.lat) + 4).toFixed(1)}">${fmt(a[S.metric])}</text>` : ''}<text x="${X(a.lng).toFixed(1)}" y="${(Y(a.lat) + r + 13).toFixed(1)}" text-anchor="middle">${esc(a.area)}</text>` : ''; }).join('')}
-      </svg></div>
-      <div class="legend">${Object.entries(ZONE_COL).map(([z, c]) => `<span><i style="background:${c}"></i>${z}</span>`).join('')}</div>
+      <div id="leadmap" class="lmap" role="img" aria-label="Contacts by locality on a map of Pune"></div>
+      <div class="legend">${Object.entries(ZONE_COL).map(([z, c]) => `<span><i style="background:${c}"></i>${z}</span>`).join('')}<span class="muted">Dots:</span>${STAGES.map((n, i) => `<span><i style="background:${STAGE_COL[i]}"></i>${n}</span>`).join('')}</div>
     </section>
     <div>
       <section class="panel"><h2>${sel ? esc(sel.area) : 'All contacts'}</h2><div class="sub">${sel ? esc(sel.zone) + ' Pune' : 'Tap a circle to see one locality'}</div>
@@ -227,21 +240,25 @@ function viewTeam() {
 }
 
 // ---------- shell ----------
-const TABS = [['field', 'Field'], ['map', 'Lead map'], ['lab', 'Source Lab'], ['team', 'Team']];
+const TABS = [['plans', 'Beat plans'], ['field', 'Field'], ['map', 'Lead map'], ['lab', 'Source Lab'], ['team', 'Team']];
+const BP = planner({ S, api: (p, b) => api(p, b), render: () => render(), toast: (m) => toast(m), esc, fmt });
 function render() {
-  const body = { field: viewField, map: viewMap, lab: viewLab, team: viewTeam }[S.tab]();
+  const body = { plans: BP.view, field: viewField, map: viewMap, lab: viewLab, team: viewTeam }[S.tab]();
   $('#app').innerHTML = `<header class="top"><div class="brand"><img src="/icon.svg" alt="">Frido Care Field<span class="muted" style="font-weight:400">Admin</span></div>
     <nav class="tabs">${TABS.map(([id, l]) => `<button data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${l}</button>`).join('')}</nav>
     ${DEMO ? '<span class="pillx warn">Sample data</span>' : '<button class="link" data-act="signout">Sign out</button>'}</header>${body}`;
   if (S.tab === 'field') fillThumbs();
+  if (S.tab === 'map') mountLeadMap();
+  if (S.tab === 'plans') BP.mount();
 }
 async function loadMap() { try { S.map = await api('/admin/map'); } catch (e) { fail(e); } if (S.tab === 'map') render(); }
 async function loadLab() { try { [S.lab, S.areas, S.runs] = await Promise.all([api('/lab'), api('/lab/areas').then((r) => r.areas), api('/lab/runs').then((r) => r.runs)]); } catch (e) { fail(e); } if (S.tab === 'lab') render(); }
 async function loadTeam() { try { [S.reps, S.over, S.inv] = await Promise.all([api('/admin/reps'), api('/admin/overview'), api('/admin/invites')]); } catch (e) { fail(e); } if (S.tab === 'team') render(); }
-const LOAD = { field: () => S.field || loadField(), map: () => S.map || loadMap(), lab: () => S.lab || loadLab(), team: loadTeam };
+const LOAD = { plans: () => BP.load(), field: () => S.field || loadField(), map: () => S.map || loadMap(), lab: () => S.lab || loadLab(), team: loadTeam };
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-tab],[data-metric],[data-area],[data-act],[data-ffilter],[data-photo]'); if (!t) return;
+  const t = e.target.closest('[data-tab],[data-metric],[data-area],[data-act],[data-ffilter],[data-photo],[data-bpday],[data-bprep],[data-bparea],[data-bpdel],[data-bpmove]'); if (!t) return;
+  if (BP.click(t)) return;
   if (t.dataset.ffilter) { S.ffilter = t.dataset.ffilter; render(); return; }
   if (t.dataset.photo) { openPhoto(t.dataset.photo); return; }
   if (t.dataset.act === 'lbclose' || t.id === 'lightbox') { $('#lightbox').hidden = true; return; }
@@ -299,7 +316,7 @@ function codeStep(ph, conf, err = '') {
   $('#si').addEventListener('submit', async (e) => { e.preventDefault(); e.stopImmediatePropagation(); $('#go').disabled = true; try { await conf.confirm($('#v').value.replace(/\D/g, '')); } catch { codeStep(ph, conf, 'That code is not right. Try again.'); } }, true);
 }
 async function start() {
-  if (DEMO) { render(); loadField(); return; }
+  if (DEMO) { render(); BP.load(); return; }
   try { await loadScript('/__/firebase/10.14.1/firebase-app-compat.js'); await loadScript('/__/firebase/10.14.1/firebase-auth-compat.js'); await loadScript('/__/firebase/init.js'); }
   catch { signin('phone', '', 'Sign-in could not load. Check your internet and reload.'); return; }
   fb = window.firebase.auth(); getToken = () => fb.currentUser.getIdToken(); signOut = () => fb.signOut();
@@ -307,7 +324,7 @@ async function start() {
     if (!u) return phoneStep();
     try { S.me = await api('/me'); } catch { await fb.signOut(); return phoneStep('', 'This number is not registered.'); }
     if (S.me.role !== 'admin') { await fb.signOut(); return phoneStep('', 'This page is for admins. Use the rep app instead.'); }
-    render(); loadField();
+    render(); BP.load();
   });
 }
 start();

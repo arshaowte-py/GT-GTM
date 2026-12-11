@@ -13,9 +13,17 @@ const day = (iso) => String(iso || '').slice(0, 10);
 const daysBetween = (a, b) => Math.floor((Date.parse(day(b)) - Date.parse(day(a))) / 86400000);
 
 /** Locality and zone of a contact: stored fields first, else read from the address. */
+const PUNE_BOX = { s: 18.38, n: 18.75, w: 73.65, e: 74.05 };
+const NEAR_M = 3000;
+export function nearestArea(lat, lng) {
+  if (!(lat >= PUNE_BOX.s && lat <= PUNE_BOX.n && lng >= PUNE_BOX.w && lng <= PUNE_BOX.e)) return '';
+  let best = '', bd = Infinity;
+  for (const [a, [la, ln]] of Object.entries(AREA_LL)) { const d = distanceM({ lat, lng }, { lat: la, lng: ln }); if (d < bd) { bd = d; best = a; } }
+  return bd <= NEAR_M ? best : '';
+}
 export function placeOf(c) {
   const city = String(c.city || '').trim() || 'Pune';
-  const area = c.area || localityOf(c.address, city);
+  const area = c.area || localityOf(c.address, city) || (/^pune$/i.test(city) && Number.isFinite(c.lat) && Number.isFinite(c.lng) ? nearestArea(c.lat, c.lng) : '');
   const z = String(c.zone || '').replace(/\s*pune$/i, '').trim().toLowerCase();
   const stored = ZONE_NAMES.find((n) => n.toLowerCase() === z) || '';
   return { city, area, zone: stored || (area ? zoneOfArea(city, area) : '') };

@@ -1,0 +1,27 @@
+import { initializeApp, getApps } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
+import { getAuth } from 'firebase-admin/auth';
+
+// Same Firestore database the dashboard's Lead DB uses.
+export const LEADS_DB = 'leads';
+
+let _db;
+export function app() {
+  return getApps()[0] || initializeApp();
+}
+export function db() {
+  if (!_db) _db = getFirestore(app(), LEADS_DB);
+  return _db;
+}
+export function auth() {
+  return getAuth(app());
+}
+
+export const COL = {
+  contacts: 'contacts',      // shared with the dashboard
+  runs: 'runs',              // shared Source Lab run log
+  gtUsers: 'gt_users',       // {phoneId}: role, name, zones, localities, targets, active
+  gtVisits: 'gt_visits',     // flat visit log for leaderboard / live view (no phones)
+  gtAreas: 'gt_areas',
+  gtInvites: 'gt_invites',   // {CODE}: total, android, ios, other, days.{YYYY-MM-DD} (open counts only)       // locality coverage: lastScoutedAt, counts
+};

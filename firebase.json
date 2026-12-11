@@ -1,0 +1,29 @@
+{
+  "functions": [
+    {
+      "codebase": "gt",
+      "source": "functions",
+      "runtime": "nodejs22",
+      "ignore": ["node_modules", "test", ".git", "*.log"]
+    }
+  ],
+  "hosting": [
+    {
+      "target": "gt",
+      "public": "public",
+      "ignore": ["firebase.json", "**/.*"],
+      "headers": [
+        { "source": "**", "headers": [
+          { "key": "X-Content-Type-Options", "value": "nosniff" },
+          { "key": "Referrer-Policy", "value": "same-origin" },
+          { "key": "Permissions-Policy", "value": "geolocation=(self), camera=(self)" }
+        ]}
+      ],
+      "rewrites": [
+        { "source": "/i/**", "function": { "functionId": "gtApi", "region": "asia-south1" } },
+        { "source": "/api/**", "function": { "functionId": "gtApi", "region": "asia-south1" } },
+        { "source": "**", "destination": "/rep/index.html" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+node_modules/
+.firebase/
+*.log
+.env
+.env.*
+.runtimeconfig.json
+*service-account*.json
+*-key.json
+# never commit customer data
+*.csv
+*.xlsx
+data/

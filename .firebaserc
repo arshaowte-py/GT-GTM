@@ -2,7 +2,7 @@
   "projects": { "default": "founders-office-dashboard" },
   "targets": {
     "founders-office-dashboard": {
-      "hosting": { "gt": ["fridogt"] }
+      "hosting": { "gt": ["fridocare-gt"] }
     }
   }
 }

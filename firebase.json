@@ -20,8 +20,12 @@
         ]}
       ],
       "rewrites": [
+        { "source": "/p/**", "function": { "functionId": "gtApi", "region": "asia-south1" } },
+        { "source": "/a/**", "function": { "functionId": "gtApi", "region": "asia-south1" } },
+        { "source": "/b/**", "function": { "functionId": "gtApi", "region": "asia-south1" } },
         { "source": "/i/**", "function": { "functionId": "gtApi", "region": "asia-south1" } },
         { "source": "/api/**", "function": { "functionId": "gtApi", "region": "asia-south1" } },
+        { "source": "/admin/**", "destination": "/admin/index.html" },
         { "source": "**", "destination": "/rep/index.html" }
       ]
     }

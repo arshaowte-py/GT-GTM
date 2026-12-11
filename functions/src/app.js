@@ -1,13 +1,15 @@
 // GT-GTM API. Every route needs a signed-in, registered phone (auth.js). /api/admin and /api/lab need role admin.
 import express from 'express';
 import { requireAdmin } from './auth.js';
-import { buildBeat, inPatch, blockReason, placeOf } from './beat.js';
-import { validateVisit, buildVisit, contactIdOfStop, leaderboard, weekStart, OUTCOMES } from './visits.js';
-import { areaCoverage, haveFor, scoutedForPlanner } from './coverage.js';
+import { buildBeat, inPatch, blockReason, placeOf, patchAreas, suggestAreas, nearbyStops, sequence } from './beat.js';
+import { validateVisit, buildVisit, contactIdOfStop, leaderboard, weekStart, OUTCOMES, TAGS, visitIdOf, photoPathOf } from './visits.js';
+import { makePlan, appendStops, markStop, takenByOthers, ownStops, stopsForRep, planSummary, validateStart, validateSkip, SKIP_REASONS } from './dayplan.js';
+import { areaCoverage, haveFor, scoutedForPlanner, leadMap } from './coverage.js';
 import { SOURCES, SEGMENTS, ZONES, quote, runSources, keyStatus, saveKey, usageNow, parseGoal, planGoal, DEFAULT_RATES } from './sourcelab.js';
 import { phoneId, maskPhone } from './phone.js';
 import { repGame, weeklyBoard, visitPoints } from './game.js';
-import { makeCode, storeLinks, shortLink, inviteMessage, whatsappUrl, platformOf, landingHtml, CODE_RE } from './invite.js';
+import { cleanCode, storeLinks, shortLink, inviteMessage, whatsappUrl, platformOf, landingHtml, CODE_RE, AUDIENCES, KINDS, INVITE_ID_RE, cleanName, inviteText, inviteWhatsapp, inviteTarget } from './invite.js';
+import { randomBytes } from 'node:crypto';
 
 const istNow = () => new Date().toISOString();
 const istDay = (iso = istNow()) => new Date(Date.parse(iso) + 5.5 * 3600000).toISOString().slice(0, 10);
@@ -16,7 +18,9 @@ const num = (v) => (v === undefined || v === null || v === '' ? NaN : Number(v))
 
 export function createApp({ store, requireUser, now = istNow }) {
   const api = express.Router();
-  api.use(express.json({ limit: '64kb' }));
+  // Visit reports carry a proof photo (≈150-400 KB as base64); everything else stays small.
+  const small = express.json({ limit: '64kb' }), big = express.json({ limit: '3mb' });
+  api.use((req, res, next) => (req.path === '/rep/visit' ? big : small)(req, res, next));
   api.use(requireUser);
   const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => {
     console.error(req.path, e);
@@ -26,31 +30,86 @@ export function createApp({ store, requireUser, now = istNow }) {
   // ---------- everyone ----------
   api.get('/me', (req, res) => {
     const { id, role, name, zones, localities, targets } = req.user;
-    res.json({ id: maskPhone(id), role, name, zones, localities, targets, outcomes: Object.entries(OUTCOMES).map(([k, o]) => ({ id: k, label: o.label })) });
+    res.json({ id: maskPhone(id), role, name, zones, localities, targets, outcomes: Object.entries(OUTCOMES).map(([k, o]) => ({ id: k, label: o.label })),
+      tags: Object.entries(TAGS).map(([k, label]) => ({ id: k, label })), skipReasons: Object.entries(SKIP_REASONS).map(([k, label]) => ({ id: k, label })) });
   });
 
   // ---------- rep ----------
-  async function beatFor(user, start) {
-    const [contacts, visits] = await Promise.all([store.contacts(), store.visitsSince(daysAgo(60, now()))]);
-    return buildBeat(contacts, user, { visits, today: istDay(now()), start });
-  }
-
-  api.get('/rep/today', wrap(async (req, res) => {
-    const lat = num(req.query.lat), lng = num(req.query.lng);
-    const start = Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
-    const stops = await beatFor(req.user, start);
+  // The day: the rep picks localities from their patch ("Start my day"); the list is built once from where they
+  // stand, saved in gt_beats, and stays put. Stops held by another rep today are left out.
+  const posOf = (q) => { const lat = num(q.lat), lng = num(q.lng); return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null; };
+  async function dayContext(user) {
     const today = istDay(now());
-    const all = await store.visitsByRep(req.user.id);
+    const [contacts, visits, plans] = await Promise.all([store.contacts(), store.visitsSince(daysAgo(60, now())), store.plansOn(today)]);
+    const plan = plans.find((p) => p.repId === user.id) || null;
+    return { today, contacts, visits, plan, taken: takenByOthers(plans, user.id) };
+  }
+  async function todayPayload(user, ctx, pos) {
+    const { today, contacts, visits, plan, taken } = ctx;
+    const all = await store.visitsByRep(user.id);
     const mine = all.filter((v) => v.day === today);
-    const target = req.user.targets?.visitsPerDay || 15;
-    res.json({
-      day: today, stops,
+    const target = user.targets?.visitsPerDay || 15;
+    const byId = new Map(contacts.map((c) => [c.id, c]));
+    return {
+      day: today,
+      plan: plan ? planSummary(plan) : null,
+      stops: plan ? stopsForRep(plan, byId, blockReason) : [],
+      // Which localities to cover, best first (to start the day, or to change area later).
+      suggest: suggestAreas(contacts, user, { visits, today, pos, exclude: new Set([...taken, ...ownStops(plan)]) }),
+      skipped: plan ? plan.stops.filter((s) => s.state === 'skipped').map((s) => ({ stopId: s.stopId, name: s.name, area: s.area, reason: s.skipReason })) : [],
       done: mine.map((v) => ({ stopId: v.stopId, name: v.name, area: v.area, outcome: v.outcome, at: v.at, flagged: v.flagged, points: visitPoints(v) })),
       game: repGame(all, { today, week: weekStart(now()), target }),
       week: { onboarded: all.filter((v) => v.day >= weekStart(now()) && v.outcome === 'onboarded').length },
-      targets: { visitsPerDay: req.user.targets?.visitsPerDay || 15, onboardPerWeek: req.user.targets?.onboardPerWeek || 5 },
-      patch: { zones: req.user.zones, localities: req.user.localities },
-    });
+      targets: { visitsPerDay: target, onboardPerWeek: user.targets?.onboardPerWeek || 5 },
+      patch: { zones: user.zones, localities: user.localities, areas: patchAreas(user) },
+    };
+  }
+
+  api.get('/rep/today', wrap(async (req, res) => {
+    res.json(await todayPayload(req.user, await dayContext(req.user), posOf(req.query)));
+  }));
+
+  // Start my day, or change localities later in the day (visited and skipped stops stay on record).
+  api.post('/rep/start', wrap(async (req, res) => {
+    const chk = validateStart(req.body, patchAreas(req.user));
+    if (!chk.ok) return res.status(400).json({ error: 'invalid_' + chk.error });
+    const { areas, start } = chk.value;
+    const ctx = await dayContext(req.user);
+    const done = new Set((await store.visitsByRep(req.user.id)).filter((v) => v.day === ctx.today).map((v) => v.stopId));
+    const kept = new Set((ctx.plan?.stops || []).filter((s) => s.state !== 'open').map((s) => s.stopId));
+    const exclude = new Set([...ctx.taken, ...done, ...kept]);
+    const size = Math.max(req.user.targets?.visitsPerDay || 15, 5) + 3;   // the target plus a few spares
+    const stops = buildBeat(ctx.contacts, req.user, { visits: ctx.visits, today: ctx.today, start, size, areas, exclude });
+    const plan = makePlan({ repId: req.user.id, repName: req.user.name || '', day: ctx.today, areas, start, stops, at: now(), prev: ctx.plan });
+    await store.savePlan(plan);
+    res.json(await todayPayload(req.user, { ...ctx, plan }, start));
+  }));
+
+  // Add nearby: up to 5 more stops closest to where the rep is now, from today's localities, else the whole patch.
+  api.post('/rep/more', wrap(async (req, res) => {
+    const pos = posOf(req.body || {});
+    if (!pos) return res.status(400).json({ error: 'invalid_position' });
+    const ctx = await dayContext(req.user);
+    if (!ctx.plan) return res.status(409).json({ error: 'day_not_started' });
+    const done = new Set((await store.visitsByRep(req.user.id)).filter((v) => v.day === ctx.today).map((v) => v.stopId));
+    const exclude = new Set([...ctx.taken, ...ownStops(ctx.plan), ...done]);
+    const opts = { visits: ctx.visits, today: ctx.today, pos, n: 5, exclude };
+    let add = nearbyStops(ctx.contacts, req.user, { ...opts, areas: ctx.plan.areas });
+    if (!add.length) add = nearbyStops(ctx.contacts, req.user, opts);
+    const plan = appendStops(ctx.plan, sequence(add, pos), now());
+    if (add.length) await store.savePlan(plan);
+    res.json({ added: add.length, ...(await todayPayload(req.user, { ...ctx, plan }, pos)) });
+  }));
+
+  // Skip a stop with a reason. Kept on the plan (not the contact) so admins can clean up bad data.
+  api.post('/rep/skip', wrap(async (req, res) => {
+    const chk = validateSkip(req.body);
+    if (!chk.ok) return res.status(400).json({ error: 'invalid_' + chk.error });
+    const ctx = await dayContext(req.user);
+    const plan = markStop(ctx.plan, chk.value.stopId, 'skipped', { skipReason: chk.value.reason, skipNote: chk.value.note }, now());
+    if (!plan) return res.status(404).json({ error: 'not_on_plan' });
+    await store.savePlan(plan);
+    res.json({ ok: true, plan: planSummary(plan) });
   }));
 
   api.post('/rep/visit', wrap(async (req, res) => {
@@ -67,11 +126,15 @@ export function createApp({ store, requireUser, now = istNow }) {
     const p = placeOf(c);
     const stop = { lat: b?.lat ?? c.lat, lng: b?.lng ?? c.lng, name: b?.name || c.org_name || c.name || '', area: p.area, zone: p.zone };
     const at = now();
-    const { id, touchpoint, log, geo } = buildVisit({ v, stop, user: req.user, now: at });
     // One report per stop per day: a second tap must not earn points twice.
     const before = await store.visitsByRep(req.user.id);
     if (before.some((x) => x.day === today && x.stopId === v.stopId)) return res.status(409).json({ error: 'already_reported' });
+    const photoPath = photoPathOf(today, req.user.id, visitIdOf(at, req.user));
+    await store.savePhoto(photoPath, v.photo.buf);
+    const { id, touchpoint, log, geo } = buildVisit({ v, stop, user: req.user, now: at, photoPath });
     await store.saveVisit(c.id, id, touchpoint, log);
+    const plan = markStop(await store.plan(req.user.id, today), v.stopId, 'visited', { outcome: v.outcome, visitId: id }, at);
+    if (plan) await store.savePlan(plan);
     const target = req.user.targets?.visitsPerDay || 15, week = weekStart(at);
     const game = repGame([...before, log], { today, week, target });
     const was = repGame(before, { today, week, target });
@@ -84,18 +147,35 @@ export function createApp({ store, requireUser, now = istNow }) {
   // The rep's own invite link and code for the Frido Care app, plus how many times the link was opened.
   async function codeFor(user) {
     if (user.code) return user.code;
-    const reps = await store.reps();
-    const mine = reps.find((r) => r.id === user.id);
-    if (mine?.code) return mine.code;
-    const code = makeCode(user.name, user.id, reps.map((r) => r.code).filter(Boolean));
-    await store.saveRep(user.id, { code });
-    return code;
+    return (await store.reps()).find((r) => r.id === user.id)?.code || null;
   }
   api.get('/rep/invite', wrap(async (req, res) => {
     const code = await codeFor(req.user);
+    if (!code) return res.json({ code: null, pending: true }); // the admin has not loaded this rep's Frido Care code yet
     const st = (await store.inviteStats(code)) || {};
     res.json({ code, link: shortLink(code), stores: storeLinks(code), message: inviteMessage(code), whatsapp: whatsappUrl(code),
       opens: { total: st.total || 0, android: st.android || 0, ios: st.ios || 0 } });
+  }));
+
+  // One invite per doctor or clinic. The message carries three tracked links (Android, iPhone, brochure).
+  const clicksOf = (i) => ({ play: i.clicks?.play || 0, ios: i.clicks?.ios || 0, brochure: i.clicks?.brochure || 0 });
+  api.post('/rep/invites', wrap(async (req, res) => {
+    const code = await codeFor(req.user);
+    if (!code) return res.status(409).json({ error: 'code_not_set' });
+    const b = req.body || {};
+    const audience = AUDIENCES[b.audience] ? b.audience : 'solo';
+    const name = cleanName(b.name);
+    const to = b.phone ? phoneId(b.phone) : null;
+    if (b.phone && !to) return res.status(400).json({ error: 'invalid_phone' });
+    const id = BigInt('0x' + randomBytes(6).toString('hex')).toString(36).padStart(8, '0').slice(-8);
+    const at = now();
+    const inv = { id, repId: req.user.id, repName: req.user.name || '', code, audience, name, to, at, day: istDay(at), clicks: {} };
+    await store.createInvite(inv);
+    res.json({ id, message: inviteText(inv), whatsapp: inviteWhatsapp(inv, to) });
+  }));
+  api.get('/rep/invites', wrap(async (req, res) => {
+    const list = await store.invitesByRep(req.user.id);
+    res.json({ invites: list.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 50).map((i) => ({ id: i.id, name: i.name, audience: i.audience, at: i.at, clicks: clicksOf(i) })) });
   }));
 
   // Weekly points table for the team: first names and points only.
@@ -132,11 +212,31 @@ export function createApp({ store, requireUser, now = istNow }) {
       visitsPerDay: Math.max(1, Math.min(40, Number(b.targets.visitsPerDay) || 15)),
       onboardPerWeek: Math.max(0, Math.min(100, Number(b.targets.onboardPerWeek) || 5)),
     };
-    const all = await store.reps();
-    const cur = all.find((r) => r.id === id);
-    if (!cur?.code) data.code = makeCode(data.name ?? cur?.name, id, all.map((r) => r.code).filter(Boolean));
+    if (b.code !== undefined && b.code !== '') {
+      const code = cleanCode(b.code);
+      if (!code) return res.status(400).json({ error: 'invalid_code' });
+      if ((await store.reps()).some((r) => r.code === code && r.id !== id)) return res.status(409).json({ error: 'code_in_use' });
+      data.code = code;
+    }
     await store.saveRep(id, data);
-    res.json({ ok: true, id, code: data.code || cur.code });
+    res.json({ ok: true, id });
+  }));
+
+  // Load the onboarding codes issued by the Frido Care backend: [{ phone, code }]. Only existing reps are updated.
+  admin.post('/codes', wrap(async (req, res) => {
+    const rows = Array.isArray(req.body?.codes) ? req.body.codes.slice(0, 500) : null;
+    if (!rows) return res.status(400).json({ error: 'invalid_codes' });
+    const reps = await store.reps(), byId = new Map(reps.map((r) => [r.id, r]));
+    const taken = new Map(reps.filter((r) => r.code).map((r) => [r.code, r.id]));
+    const out = { set: 0, unknownPhone: [], invalidCode: [], duplicate: [] };
+    for (const row of rows) {
+      const id = phoneId(row?.phone), code = cleanCode(row?.code);
+      if (!id || !byId.has(id)) { out.unknownPhone.push(maskPhone(id || row?.phone)); continue; }
+      if (!code) { out.invalidCode.push(maskPhone(id)); continue; }
+      if (taken.has(code) && taken.get(code) !== id) { out.duplicate.push(maskPhone(id)); continue; }
+      await store.saveRep(id, { code }); taken.set(code, id); out.set++;
+    }
+    res.json(out);
   }));
 
   admin.get('/overview', wrap(async (req, res) => {
@@ -148,8 +248,40 @@ export function createApp({ store, requireUser, now = istNow }) {
       leaderboard: leaderboard(visits, field, { today, week }).map((r) => ({ ...r, repId: undefined, phone: maskPhone(r.repId) })),
       // Live check-ins: where and when, never the clinic's phone.
       live: visits.filter((v) => v.day === today).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 100)
-        .map((v) => ({ at: v.at, rep: v.repName, name: v.name, area: v.area, zone: v.zone, outcome: v.outcome, lat: v.lat, lng: v.lng, flagged: v.flagged, flagReason: v.flagReason, distanceM: v.distanceM })),
+        .map((v) => ({ id: v.id, at: v.at, rep: v.repName, name: v.name, area: v.area, zone: v.zone, outcome: v.outcome, lat: v.lat, lng: v.lng, flagged: v.flagged, flagReason: v.flagReason, distanceM: v.distanceM,
+          summary: v.summary || '', tags: (v.tags || []).map((t) => TAGS[t] || t), photo: !!v.photo, photoStale: !!v.photoStale, maps: v.maps || null })),
     });
+  }));
+
+  // Proof photo of one visit (admins only; the bucket itself stays private).
+  admin.get('/proof/:id', wrap(async (req, res) => {
+    const id = String(req.params.id || '');
+    if (!/^visit-\d{14}-\d{4}$/.test(id)) return res.status(400).json({ error: 'invalid_id' });
+    const v = await store.visit(id);
+    const buf = v?.photo ? await store.photo(v.photo) : null;
+    if (!buf) return res.status(404).json({ error: 'not_found' });
+    res.set('cache-control', 'private, max-age=3600'); res.type('image/jpeg').send(buf);
+  }));
+
+  // Today's plans: localities, planned vs visited vs skipped, and why stops were skipped. No phones.
+  admin.get('/plans', wrap(async (req, res) => {
+    const plans = await store.plansOn(istDay(now()));
+    res.json({ plans: plans.map((p) => ({ rep: p.repName, areas: p.areas, startedAt: p.startedAt, restarts: p.restarts || 0, ...planSummary(p),
+      skips: p.stops.filter((s) => s.state === 'skipped').map((s) => ({ name: s.name, area: s.area, reason: SKIP_REASONS[s.skipReason] || s.skipReason, note: s.skipNote || '' })) })) });
+  }));
+
+  // Invites sent by the team and what was opened. Shows the name the rep typed, never the number.
+  admin.get('/invites', wrap(async (req, res) => {
+    const list = (await store.invitesAll()).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    const sum = { sent: list.length, play: 0, ios: 0, brochure: 0, anyOpen: 0 };
+    for (const i of list) { const c = clicksOf(i); if (c.play) sum.play++; if (c.ios) sum.ios++; if (c.brochure) sum.brochure++; if (c.play || c.ios || c.brochure) sum.anyOpen++; }
+    res.json({ summary: sum, invites: list.slice(0, 200).map((i) => ({ at: i.at, rep: i.repName, name: i.name, audience: i.audience, clicks: clicksOf(i) })) });
+  }));
+
+  // Lead map: counts and locations only, never names or phone numbers.
+  admin.get('/map', wrap(async (req, res) => {
+    const [contacts, visits] = await Promise.all([store.contacts(), store.visitsSince('2000-01-01')]);
+    res.json(leadMap(contacts, visits));
   }));
 
   // ---------- admin: Source Lab ----------
@@ -213,7 +345,7 @@ export function createApp({ store, requireUser, now = istNow }) {
   appX.disable('x-powered-by');
   // Public short link: /i/CODE → the right store with the rep's campaign tags. Counts opens, stores nothing about the visitor.
   appX.get('/i/:code', (req, res) => {
-    const code = String(req.params.code || '').toUpperCase();
+    const code = String(req.params.code || '');
     res.set('cache-control', 'no-store'); res.set('x-robots-tag', 'noindex');
     if (!CODE_RE.test(code)) return res.redirect(302, storeLinks('unknown').play);
     const pf = platformOf(req.get('user-agent')), l = storeLinks(code);
@@ -222,6 +354,15 @@ export function createApp({ store, requireUser, now = istNow }) {
     if (pf === 'android') return res.redirect(302, l.play);
     res.type('html').send(landingHtml(code));
   });
+  // Tracked links inside an invite: /p/ID Play Store, /a/ID App Store, /b/ID brochure.
+  appX.get('/:k(p|a|b)/:id', wrap(async (req, res) => {
+    res.set('cache-control', 'no-store'); res.set('x-robots-tag', 'noindex');
+    const kind = KINDS[req.params.k], id = String(req.params.id || '');
+    const inv = INVITE_ID_RE.test(id) ? await store.getInvite(id) : null;
+    if (!inv) return res.redirect(302, kind === 'brochure' ? '/brochure/frido-care-for-physiotherapists.pdf' : kind === 'ios' ? storeLinks('unknown').ios : storeLinks('unknown').play);
+    Promise.resolve(store.logInviteClick(id, kind)).catch((e) => console.error('invite click', e));
+    res.redirect(302, inviteTarget(kind, inv));
+  }));
   appX.use('/api', api);
   return appX;
 }

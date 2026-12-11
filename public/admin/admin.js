@@ -1,0 +1,218 @@
+// Frido Care Field: admin. Three sections: Lead map, Source Lab, Team.
+// Add ?demo=1 to try it with made-up numbers and no sign-in.
+const DEMO = new URLSearchParams(location.search).has('demo');
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n) => Number(n || 0).toLocaleString('en-IN');
+const S = { tab: 'map', me: null, map: null, metric: 'contacts', sel: null, lab: null, areas: null, runs: null, plan: null, log: '', reps: null, over: null, busy: false };
+
+function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2600); }
+let getToken = async () => null, demo = null;
+async function api(path, body) {
+  if (DEMO) { demo = demo || await import('/admin/demo.js'); return demo.demoApi(path, body); }
+  const r = await fetch('/api' + path, { method: body ? 'POST' : 'GET', headers: { authorization: 'Bearer ' + (await getToken()), ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(j.error || 'server_error'); e.status = r.status; throw e; }
+  return j;
+}
+const fail = (e) => toast(e.status === 403 ? 'Admins only.' : 'That did not work. Try again.');
+
+// ---------- Lead map ----------
+const ZONE_COL = { West: '#2F6FDE', North: '#18AA41', East: '#C96A00', South: '#8E3BD1', Central: '#131313' };
+const METRICS = { contacts: 'All contacts', uncalled: 'Uncalled mobiles', visited: 'Visited', converted: 'Converted' };
+const STAGES = ['Not called', 'Attempted', 'Connected', 'Meeting', 'Converted'];
+function viewMap() {
+  const m = S.map; if (!m) return '<div class="sk" style="height:520px"></div>';
+  const W = 1000, H = 720, P = 60;
+  const lats = m.areas.map((a) => a.lat), lngs = m.areas.map((a) => a.lng);
+  const x0 = Math.min(...lngs, 73.73), x1 = Math.max(...lngs, 73.99), y0 = Math.min(...lats, 18.45), y1 = Math.max(...lats, 18.65);
+  const X = (lng) => P + (lng - x0) / (x1 - x0) * (W - 2 * P), Y = (lat) => H - P - (lat - y0) / (y1 - y0) * (H - 2 * P);
+  const max = Math.max(1, ...m.areas.map((a) => a[S.metric]));
+  const R = (v) => v ? 6 + 24 * Math.sqrt(v / max) : 0;
+  const t = m.totals, sel = m.areas.find((a) => a.area === S.sel);
+  const stMax = Math.max(1, ...t.byStage);
+  return `<div class="grid2">
+    <section class="panel"><h2>Lead map, ${esc(m.city)}</h2><div class="sub">One circle per locality. Size shows the number picked below. Small dots are clinics with an exact location.</div>
+      <div class="seg" role="group" aria-label="What the circles show">${Object.entries(METRICS).map(([k, l]) => `<button data-metric="${k}" aria-pressed="${S.metric === k}">${l}</button>`).join('')}</div>
+      <div class="mapwrap"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Contacts by locality">
+        ${m.points.map((p) => `<circle cx="${X(p[1]).toFixed(1)}" cy="${Y(p[0]).toFixed(1)}" r="2.200" fill="#131313" opacity=".28"/>`).join('')}
+        ${[...m.areas].sort((a, b) => b[S.metric] - a[S.metric]).map((a) => { const r = R(a[S.metric]); return r ? `<circle class="bub ${S.sel === a.area ? 'on' : ''}" data-area="${esc(a.area)}" cx="${X(a.lng).toFixed(1)}" cy="${Y(a.lat).toFixed(1)}" r="${r.toFixed(1)}" fill="${ZONE_COL[a.zone] || '#888'}"><title>${esc(a.area)}: ${fmt(a[S.metric])}</title></circle>${r > 13 ? `<text class="n" x="${X(a.lng).toFixed(1)}" y="${(Y(a.lat) + 4).toFixed(1)}">${fmt(a[S.metric])}</text>` : ''}<text x="${X(a.lng).toFixed(1)}" y="${(Y(a.lat) + r + 13).toFixed(1)}" text-anchor="middle">${esc(a.area)}</text>` : ''; }).join('')}
+      </svg></div>
+      <div class="legend">${Object.entries(ZONE_COL).map(([z, c]) => `<span><i style="background:${c}"></i>${z}</span>`).join('')}</div>
+    </section>
+    <div>
+      <section class="panel"><h2>${sel ? esc(sel.area) : 'All contacts'}</h2><div class="sub">${sel ? esc(sel.zone) + ' Pune' : 'Tap a circle to see one locality'}</div>
+        ${sel ? `<div class="kpis"><div class="kpi"><b>${fmt(sel.contacts)}</b><span>Contacts</span></div><div class="kpi"><b>${fmt(sel.mobile)}</b><span>With mobile</span></div><div class="kpi"><b>${fmt(sel.uncalled)}</b><span>Uncalled</span></div><div class="kpi"><b>${fmt(sel.visited)}</b><span>Visited</span></div><div class="kpi"><b>${fmt(sel.converted)}</b><span>Converted</span></div></div>
+          <button class="btn light sm" style="margin-top:12px" data-act="clearsel">Show all</button>`
+        : `<div class="kpis"><div class="kpi"><b>${fmt(t.contacts)}</b><span>Contacts</span></div><div class="kpi"><b>${fmt(t.mobile)}</b><span>With mobile</span></div><div class="kpi"><b>${fmt(t.placed)}</b><span>On the map</span></div><div class="kpi"><b>${fmt(t.exact)}</b><span>Exact location</span></div><div class="kpi"><b>${fmt(t.visited)}</b><span>Visited</span></div><div class="kpi"><b>${fmt(t.dnc)}</b><span>Do not contact</span></div></div>`}
+      </section>
+      <section class="panel"><h2>Funnel</h2><div class="sub">Best stage reached, all contacts</div>
+        <div class="funnel">${STAGES.map((s, i) => `<div><span>${s}</span><i style="width:${Math.max(1, 100 * t.byStage[i] / stMax)}%"></i><b>${fmt(t.byStage[i])}</b></div>`).join('')}</div></section>
+      <section class="panel"><h2>Not on the map</h2><div class="sub">Other cities, or no locality in the address</div>
+        <div class="scroll"><table>${m.other.slice(0, 8).map((o) => `<tr><td>${esc(o.name)}</td><td class="r">${fmt(o.n)}</td></tr>`).join('') || '<tr><td class="muted">Everything is placed.</td></tr>'}</table></div></section>
+    </div></div>`;
+}
+
+// ---------- Source Lab ----------
+const EXTRA = [
+  { id: 'databar', name: 'Databar', key: 'DATABAR_API_KEY', note: 'Paid enrichment for corporates and decision makers. Key slot ready; runs are not wired yet.' },
+  { id: 'apollo', name: 'Apollo', note: 'Not connected. 5 mobile credits a month free.', off: true },
+  { id: 'easyleadz', name: 'EasyLeadz', note: 'Not connected. About ₹17–22 per mobile.', off: true },
+];
+function connCard(s, lab) {
+  const keySet = s.key ? lab.keys[s.key] : null, used = lab.usage[s.id] || 0;
+  const status = s.off ? ['Not connected', ''] : s.id === 'osm' ? ['Often blocked', 'warn'] : !s.key ? ['Connected', 'ok'] : keySet ? ['Connected ' + keySet, 'ok'] : ['Add key', 'warn'];
+  return `<div class="conn"><div class="conn-top"><b>${esc(s.name)}</b><span class="pillx ${status[1]}">${esc(status[0])}</span></div>
+    <small>${esc(s.note || '')}</small>
+    ${s.free ? `<div class="use" title="Free allowance used this month"><i style="width:${Math.min(100, 100 * used / s.free)}%"></i></div><small>${fmt(used)} of ${fmt(s.free)} free ${esc(s.unit || 'units')} used this month</small>` : ''}
+    ${s.key ? `<form class="keyrow" data-key="${esc(s.key)}"><input type="password" autocomplete="off" placeholder="${keySet ? 'Replace key' : 'Paste key'}" aria-label="${esc(s.name)} key"><button class="btn dark sm">Save</button></form>` : ''}</div>`;
+}
+function viewLab() {
+  const lab = S.lab; if (!lab) return '<div class="sk" style="height:420px"></div>';
+  const p = S.plan, zones = {};
+  (S.areas || []).forEach((a) => (zones[a.zone] = zones[a.zone] || []).push(a));
+  return `
+  <section class="panel"><h2>Goal</h2><div class="sub">Say what you want. The plan shows what the database already has and which localities to scout.</div>
+    <form class="goal" id="goal"><input id="goaltext" value="${esc(S.goalText || 'Onboard 100 physio clinics in Pune West this week')}" aria-label="Goal"><button class="btn primary">Plan</button></form>
+    ${p ? `<div class="kpis" style="margin-top:14px"><div class="kpi"><b>${fmt(p.need)}</b><span>Contacts needed</span></div><div class="kpi"><b>${fmt(p.have)}</b><span>Already have</span></div><div class="kpi"><b>${fmt(p.gap)}</b><span>Still to find</span></div><div class="kpi"><b>${p.pick.length}</b><span>Localities to scout</span></div><div class="kpi"><b>${p.usdIfPaid ? '$' + p.usdIfPaid : '₹0'}</b><span>Cost if past free</span></div></div>
+      <p class="sub" style="margin:10px 0 0">${esc(p.quoteNote)}. Based on ${Math.round(p.rate * 100)}% of contacts ending up onboarded.</p>
+      ${p.warn ? `<div class="note-line">${esc(p.warn)}</div>` : ''}
+      ${p.pick.length && p.gap ? `<button class="btn dark" style="margin-top:12px" data-act="scout" ${S.busy ? 'disabled' : ''}>Scout ${p.pick.length} localit${p.pick.length > 1 ? 'ies' : 'y'} with Google Maps</button>` : ''}
+      ${S.log ? `<div class="log">${esc(S.log)}</div>` : ''}` : ''}
+  </section>
+  <section class="panel"><h2>Connections</h2><div class="sub">Where leads come from. Keys are stored on the server; only the last 4 characters are ever shown.</div>
+    <div class="conns">${[...lab.sources, ...EXTRA].map((s) => connCard(s, lab)).join('')}</div></section>
+  <section class="panel"><h2>Area coverage</h2><div class="sub">Green was scouted in the last 30 days and is skipped by the plan. Yellow is in the current plan.</div>
+    ${Object.entries(zones).map(([z, as]) => `<div class="zone"><b>${esc(z)}</b><div class="areas">${as.map((a) => `<div class="area ${a.recent ? 'recent' : ''} ${p?.pick.includes(a.area) ? 'pick' : ''}"><b>${esc(a.area)}</b><small>${fmt(a.contacts)} contacts, ${fmt(a.uncalledMobiles)} uncalled</small><small>${a.lastScouted ? 'Scouted ' + a.ageDays + ' d ago' : 'Never scouted'}</small></div>`).join('')}</div></div>`).join('') || '<div class="sk" style="height:160px"></div>'}
+  </section>
+  <section class="panel"><h2>Runs</h2><div class="sub">Every pull, newest first</div><div class="scroll"><table>
+    <tr><th>When</th><th>Source</th><th>Where</th><th class="r">Found</th><th class="r">Mobiles</th><th class="r">New</th><th class="r">Cost</th><th>Result</th></tr>
+    ${(S.runs || []).slice(0, 25).map((r) => `<tr><td>${esc(String(r.at || '').slice(0, 16).replace('T', ' '))}</td><td>${esc(r.name || r.source)}</td><td>${esc([r.area, r.city].filter(Boolean).join(', '))}</td><td class="r">${r.ok ? fmt(r.found) : ''}</td><td class="r">${r.ok ? fmt(r.mobile) : ''}</td><td class="r">${r.ok ? fmt(r.new) : ''}</td><td class="r">${r.ok ? '₹' + fmt(r.inr) : ''}</td><td>${r.ok ? '<span class="pillx ok">Done</span>' : `<span class="pillx bad" title="${esc(r.error)}">Failed</span>`}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">No runs yet.</td></tr>'}
+  </table></div></section>`;
+}
+async function scout() {
+  const p = S.plan; if (!p || S.busy) return;
+  S.busy = true; S.log = ''; render();
+  for (const area of p.pick) {
+    S.log += `${area}: running…`; render();
+    try { const r = (await api('/lab/run', { seg: p.seg, city: p.city, n: 60, source: 'gplaces', area })).results[0]; S.log = S.log.replace(`${area}: running…`, r.ok ? `${area}: ${r.found} found, ${r.new} new, ${r.mobile} with mobile\n` : `${area}: failed (${r.error})\n`); }
+    catch (e) { S.log = S.log.replace(`${area}: running…`, `${area}: failed\n`); }
+    render();
+  }
+  S.busy = false; S.map = null; await loadLab(); toast('Scouting finished');
+}
+
+// ---------- Team ----------
+function viewTeam() {
+  const o = S.over, reps = S.reps; if (!reps) return '<div class="sk" style="height:420px"></div>';
+  const zones = reps.zones.pune;
+  return `
+  <section class="panel"><h2>This week</h2><div class="sub">${o ? 'Week from ' + esc(o.week) : ''}</div><div class="scroll"><table>
+    <tr><th>Rep</th><th class="r">Today</th><th class="r">Week</th><th class="r">Onboarded</th><th class="r">Interested</th><th class="r">Off-site</th><th>Last check-in</th></tr>
+    ${(o?.leaderboard || []).map((r) => `<tr><td><b>${esc(r.name || r.phone)}</b></td><td class="r">${r.today} / ${r.targets.visitsPerDay}</td><td class="r">${r.week}</td><td class="r">${r.onboardedWeek} / ${r.targets.onboardPerWeek}</td><td class="r">${r.interestedWeek}</td><td class="r">${r.flaggedWeek ? `<span class="pillx warn">${r.flaggedWeek}</span>` : '0'}</td><td>${r.lastAt ? esc(r.lastArea + ', ' + new Date(r.lastAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })) : '<span class="muted">None yet</span>'}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No reps yet.</td></tr>'}
+  </table></div></section>
+  <section class="panel"><h2>Live check-ins today</h2><div class="sub">Newest first. Off-site means more than 200 m from the clinic, or no GPS.</div><div class="scroll"><table>
+    <tr><th>Time</th><th>Rep</th><th>Clinic</th><th>Area</th><th>Outcome</th><th>Location</th></tr>
+    ${(o?.live || []).map((v) => `<tr><td>${esc(new Date(v.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }))}</td><td>${esc(v.rep)}</td><td>${esc(v.name)}</td><td>${esc(v.area)}</td><td>${esc(v.outcome)}</td><td>${v.flagged ? `<span class="pillx warn">Off-site${v.distanceM != null ? ', ' + fmt(v.distanceM) + ' m' : ''}</span>` : '<span class="pillx ok">At clinic</span>'}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No check-ins yet today.</td></tr>'}
+  </table></div></section>
+  <section class="panel"><h2>Invites</h2><div class="sub">${S.inv ? `${S.inv.summary.sent} sent, ${S.inv.summary.anyOpen} opened something, ${S.inv.summary.brochure} opened the brochure` : ''}</div><div class="scroll"><table>
+    <tr><th>When</th><th>Rep</th><th>Sent to</th><th>Type</th><th class="r">Play Store</th><th class="r">App Store</th><th class="r">Brochure</th></tr>
+    ${(S.inv?.invites || []).slice(0, 40).map((i) => `<tr><td>${esc(new Date(i.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</td><td>${esc(i.rep)}</td><td>${esc(i.name || 'No name')}</td><td>${i.audience === 'clinic' ? 'Clinic' : 'Physio'}</td><td class="r">${i.clicks.play}</td><td class="r">${i.clicks.ios}</td><td class="r">${i.clicks.brochure}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No invites sent yet.</td></tr>'}
+  </table></div></section>
+  <section class="panel"><h2>Reps</h2><div class="sub">Phone numbers show the last 4 digits only.</div><div class="scroll"><table>
+    <tr><th>Name</th><th>Phone</th><th>Role</th><th>Area</th><th>Onboarding code</th><th class="r">Visits/day</th><th class="r">Onboard/week</th><th>Status</th></tr>
+    ${reps.reps.map((r) => `<tr><td><b>${esc(r.name)}</b></td><td>${esc(r.phone)}</td><td>${esc(r.role)}</td><td>${esc([...r.localities, ...r.zones.map((z) => z + ' zone')].join(', ') || 'Not set')}</td><td>${r.code ? esc(r.code) : '<span class="pillx warn">Not set</span>'}</td><td class="r">${r.targets.visitsPerDay || 15}</td><td class="r">${r.targets.onboardPerWeek ?? 5}</td><td>${r.active ? '<span class="pillx ok">Active</span>' : '<span class="pillx">Off</span>'}</td></tr>`).join('')}
+  </table></div></section>
+  <div class="grid2" style="grid-template-columns:1fr 1fr">
+    <section class="panel"><h2>Add or update a rep</h2><div class="sub">Use the same mobile number to update someone.</div>
+      <form id="repform"><div class="formgrid">
+        <label class="field"><span>Mobile Number</span><div class="input pre"><em>+91</em><input name="phone" inputmode="numeric" maxlength="10" required></div></label>
+        <label class="field"><span>Name</span><div class="input"><input name="name" maxlength="60"></div></label>
+        <label class="field"><span>Onboarding code</span><div class="input"><input name="code" maxlength="32"></div></label>
+        <label class="field"><span>Visits per day</span><div class="input"><input name="vpd" type="number" min="1" max="40" value="15"></div></label>
+        <label class="field"><span>Onboarded per week</span><div class="input"><input name="opw" type="number" min="0" max="100" value="5"></div></label>
+        <label class="field"><span>Role</span><div class="input"><select name="role" style="flex:1;border:0;background:none;min-height:54px;padding:0 12px;font:inherit"><option value="rep">Rep</option><option value="admin">Admin</option></select></div></label>
+      </div>
+      ${Object.entries(zones).map(([z, as]) => `<div class="zone"><b>${esc(z)}</b><div class="checks">${as.map((a) => `<label><input type="checkbox" name="loc" value="${esc(a)}">${esc(a)}</label>`).join('')}</div></div>`).join('')}
+      <button class="btn dark" style="margin-top:16px">Save rep</button></form></section>
+    <section class="panel"><h2>Load onboarding codes</h2><div class="sub">Paste the codes from the Frido Care backend, one rep per line: mobile number, then code.</div>
+      <form id="codes"><textarea class="bulk" name="rows" placeholder="9876543210, FC-ASHA01&#10;9876500000, FC-RAVI02"></textarea><button class="btn dark" style="margin-top:12px">Load codes</button></form>
+      <div class="log" id="codelog"></div></section>
+  </div>`;
+}
+
+// ---------- shell ----------
+const TABS = [['map', 'Lead map'], ['lab', 'Source Lab'], ['team', 'Team']];
+function render() {
+  const body = { map: viewMap, lab: viewLab, team: viewTeam }[S.tab]();
+  $('#app').innerHTML = `<header class="top"><div class="brand"><img src="/icon.svg" alt="">Frido Care Field<span class="muted" style="font-weight:400">Admin</span></div>
+    <nav class="tabs">${TABS.map(([id, l]) => `<button data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${l}</button>`).join('')}</nav>
+    ${DEMO ? '<span class="pillx warn">Sample data</span>' : '<button class="link" data-act="signout">Sign out</button>'}</header>${body}`;
+}
+async function loadMap() { try { S.map = await api('/admin/map'); } catch (e) { fail(e); } if (S.tab === 'map') render(); }
+async function loadLab() { try { [S.lab, S.areas, S.runs] = await Promise.all([api('/lab'), api('/lab/areas').then((r) => r.areas), api('/lab/runs').then((r) => r.runs)]); } catch (e) { fail(e); } if (S.tab === 'lab') render(); }
+async function loadTeam() { try { [S.reps, S.over, S.inv] = await Promise.all([api('/admin/reps'), api('/admin/overview'), api('/admin/invites')]); } catch (e) { fail(e); } if (S.tab === 'team') render(); }
+const LOAD = { map: () => S.map || loadMap(), lab: () => S.lab || loadLab(), team: loadTeam };
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-tab],[data-metric],[data-area],[data-act]'); if (!t) return;
+  if (t.dataset.tab) { S.tab = t.dataset.tab; render(); LOAD[S.tab](); }
+  else if (t.dataset.metric) { S.metric = t.dataset.metric; render(); }
+  else if (t.dataset.area) { S.sel = S.sel === t.dataset.area ? null : t.dataset.area; render(); }
+  else if (t.dataset.act === 'clearsel') { S.sel = null; render(); }
+  else if (t.dataset.act === 'scout') scout();
+  else if (t.dataset.act === 'signout') signOut();
+});
+document.addEventListener('submit', async (e) => {
+  const f = e.target; e.preventDefault();
+  try {
+    if (f.id === 'goal') { S.goalText = $('#goaltext').value; S.plan = (await api('/lab/plan', { goal: S.goalText })).plan; S.log = ''; render(); }
+    else if (f.dataset.key) { const v = f.querySelector('input').value.trim(); if (!v) return; S.lab.keys = (await api('/lab/key', { name: f.dataset.key, value: v })).keys; toast('Key saved'); render(); }
+    else if (f.id === 'repform') {
+      const d = new FormData(f), code = String(d.get('code') || '').trim();
+      await api('/admin/reps', { phone: d.get('phone'), name: d.get('name') || undefined, role: d.get('role'), localities: d.getAll('loc'), targets: { visitsPerDay: Number(d.get('vpd')), onboardPerWeek: Number(d.get('opw')) }, ...(code ? { code } : {}) });
+      toast('Rep saved'); loadTeam();
+    } else if (f.id === 'codes') {
+      const rows = String(new FormData(f).get('rows') || '').split('\n').map((l) => l.split(/[,\t;]/).map((x) => x.trim())).filter((p) => p.length >= 2 && p[0]).map(([phone, code]) => ({ phone, code }));
+      if (!rows.length) return toast('Paste at least one line: number, code');
+      const r = await api('/admin/codes', { codes: rows }); await loadTeam();
+      $('#codelog').textContent = `${r.set} loaded.` + (r.unknownPhone.length ? `\nNot a rep yet: ${r.unknownPhone.join(', ')}` : '') + (r.invalidCode.length ? `\nCode not valid: ${r.invalidCode.join(', ')}` : '') + (r.duplicate.length ? `\nCode already used by someone else: ${r.duplicate.join(', ')}` : '');
+    }
+  } catch (err) { toast(err.message === 'invalid_phone' ? 'Check the mobile number.' : err.message === 'code_in_use' ? 'That code belongs to another rep.' : err.message === 'invalid_code' ? 'That code is not valid.' : 'That did not work. Try again.'); }
+});
+
+// ---------- sign-in (same SMS flow as the rep app) ----------
+let fb = null, signOut = () => {}, verifier = null;
+const loadScript = (src) => new Promise((ok, bad) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = bad; document.head.append(s); });
+function signin(step, phone = '', err = '') {
+  $('#app').innerHTML = `<div class="signin"><div class="backbtn"></div><form id="si" novalidate><div class="eyebrow">Frido Care Field, Admin</div><h1>${step === 'code' ? 'Enter the 6-digit code' : 'Enter your mobile number'}</h1>
+    <label class="field"><span>${step === 'code' ? 'Code sent to +91 ' + esc(phone) : 'Mobile Number'}</span><div class="input ${step === 'code' ? '' : 'pre'}">${step === 'code' ? '' : '<em>+91</em>'}<input id="v" inputmode="numeric" maxlength="${step === 'code' ? 6 : 10}" value="${step === 'code' ? '' : esc(phone)}" autofocus></div></label>
+    <div class="err" id="err">${esc(err)}</div><button class="btn dark wide" id="go">${step === 'code' ? 'Sign in' : 'Continue'}</button></form></div>`;
+}
+function phoneStep(phone = '', err = '') {
+  signin('phone', phone, err);
+  $('#si').addEventListener('submit', async (e) => {
+    e.preventDefault(); e.stopImmediatePropagation();
+    const ph = $('#v').value.replace(/\D/g, '').slice(-10); if (!/^[6-9]\d{9}$/.test(ph)) { $('#err').textContent = 'Enter your 10-digit mobile number.'; return; }
+    $('#go').disabled = true;
+    try { verifier = verifier || new window.firebase.auth.RecaptchaVerifier('recaptcha', { size: 'invisible' }); const conf = await fb.signInWithPhoneNumber('+91' + ph, verifier); codeStep(ph, conf); }
+    catch (x) { console.error('send code', x); phoneStep(ph, 'Could not send the code.' + (x?.code ? ` (${x.code})` : '')); }
+  }, true);
+}
+function codeStep(ph, conf, err = '') {
+  signin('code', ph, err);
+  $('#si').addEventListener('submit', async (e) => { e.preventDefault(); e.stopImmediatePropagation(); $('#go').disabled = true; try { await conf.confirm($('#v').value.replace(/\D/g, '')); } catch { codeStep(ph, conf, 'That code is not right. Try again.'); } }, true);
+}
+async function start() {
+  if (DEMO) { render(); loadMap(); return; }
+  try { await loadScript('/__/firebase/10.14.1/firebase-app-compat.js'); await loadScript('/__/firebase/10.14.1/firebase-auth-compat.js'); await loadScript('/__/firebase/init.js'); }
+  catch { signin('phone', '', 'Sign-in could not load. Check your internet and reload.'); return; }
+  fb = window.firebase.auth(); getToken = () => fb.currentUser.getIdToken(); signOut = () => fb.signOut();
+  fb.onAuthStateChanged(async (u) => {
+    if (!u) return phoneStep();
+    try { S.me = await api('/me'); } catch { await fb.signOut(); return phoneStep('', 'This number is not registered.'); }
+    if (S.me.role !== 'admin') { await fb.signOut(); return phoneStep('', 'This page is for admins. Use the rep app instead.'); }
+    render(); loadMap();
+  });
+}
+start();

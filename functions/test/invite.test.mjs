@@ -1,13 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeCode, storeLinks, shortLink, inviteMessage, whatsappUrl, platformOf, landingHtml, CODE_RE } from '../src/invite.js';
+import { cleanCode, storeLinks, shortLink, inviteMessage, whatsappUrl, platformOf, landingHtml, CODE_RE } from '../src/invite.js';
 
-test('codes: name + last 3 digits, unique, always valid', () => {
-  assert.equal(makeCode('Asha Rao', '919000000821'), 'ASHA821');
-  assert.equal(makeCode('Al', '919000000007'), 'ALXX007');
-  assert.equal(makeCode('Asha', '919000000821', ['ASHA821']), 'ASHA821A');
-  assert.equal(makeCode('', '919000000001'), 'XXXX001');
-  for (const c of ['ASHA821', 'ALXX007', 'ASHA821A']) assert.ok(CODE_RE.test(c));
+test('codes come from Frido Care: kept as given, odd input refused', () => {
+  assert.equal(cleanCode(' FC-Asha_01 '), 'FC-Asha_01');
+  for (const bad of ['', 'ab', 'has space', '<script>', null]) assert.equal(cleanCode(bad), null);
 });
 
 test('store links carry the rep code for attribution', () => {
@@ -20,8 +17,8 @@ test('store links carry the rep code for attribution', () => {
 });
 
 test('WhatsApp message has the short link and the code; a clinic number opens that chat', () => {
-  assert.equal(shortLink('ASHA821'), 'https://fridogt.web.app/i/ASHA821');
-  assert.ok(inviteMessage('ASHA821').includes('/i/ASHA821') && inviteMessage('ASHA821').includes('code ASHA821'));
+  assert.equal(shortLink('ASHA821'), 'https://fridocare-gt.web.app/i/ASHA821');
+  assert.ok(inviteMessage('ASHA821').includes('/i/ASHA821') && inviteMessage('ASHA821').includes('Onboarding code: ASHA821'));
   assert.ok(whatsappUrl('ASHA821').startsWith('https://wa.me/?text='));
   assert.ok(whatsappUrl('ASHA821', '+91 98111 11111').startsWith('https://wa.me/919811111111?text='));
 });

@@ -23,5 +23,7 @@ export const COL = {
   gtUsers: 'gt_users',       // {phoneId}: role, name, zones, localities, targets, active
   gtVisits: 'gt_visits',     // flat visit log for leaderboard / live view (no phones)
   gtAreas: 'gt_areas',
+  gtBeats: 'gt_beats',       // {repId}_{day}: the rep's saved list for the day (no phones)
+  gtSends: 'gt_invite_sends', // {id}: one invite to one doctor or clinic, with click counts
   gtInvites: 'gt_invites',   // {CODE}: total, android, ios, other, days.{YYYY-MM-DD} (open counts only)       // locality coverage: lastScoutedAt, counts
 };

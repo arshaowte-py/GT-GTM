@@ -1,6 +1,7 @@
 // The rep's day: which clinics and physios to visit, in what order. Pure functions, no I/O.
 import { isLatLng, routeOrder, directionsUrl, distanceM } from './geo.js';
-import { localityOf, zoneOfArea } from './sourcelab.js';
+import { localityOf, zoneOfArea, ZONES } from './sourcelab.js';
+import { AREA_LL } from './geoareas.js';
 import { segOf, stageOf } from './leadmodel.js';
 
 export const BEAT_SIZE = 18;            // 15-20 a day
@@ -38,12 +39,17 @@ export function blockReason(c) {
   return null;
 }
 
+/** Localities in the rep's patch: their own list, else every locality of their zones. */
+export function patchAreas(user) {
+  if (user.localities?.length) return [...user.localities];
+  return (user.zones || []).flatMap((z) => ZONES.pune[z] || []);
+}
+
 /**
- * Build today's list.
- * contacts: [{id, ...contact}]   visits: [{contactId, stopId, at, outcome, revisitOn}] (recent, all reps)
- * Returns stops in route order, each with what the rep needs (phones only for these stops).
+ * Every stop the rep could visit today, scored. No size cap, no order.
+ * areas: only these localities (default: the whole patch). exclude: stopIds to leave out (another rep's list, done today).
  */
-export function buildBeat(contacts, user, { visits = [], today, start = null, size = BEAT_SIZE } = {}) {
+export function candidates(contacts, user, { visits = [], today, areas = null, exclude = null } = {}) {
   today = day(today || new Date().toISOString());
   const last = new Map();
   for (const v of visits) {
@@ -54,9 +60,11 @@ export function buildBeat(contacts, user, { visits = [], today, start = null, si
   for (const c of contacts) {
     if (blockReason(c) || !inPatch(c, user)) continue;
     const place = placeOf(c);
+    if (areas && !areas.includes(place.area)) continue;
     const branches = Array.isArray(c.branches) && c.branches.length ? c.branches : [null];
     branches.forEach((b, i) => {
       const stopId = b ? `${c.id}#b${i}` : c.id;
+      if (exclude?.has(stopId)) return;
       const v = last.get(stopId) || (b ? null : last.get(c.id));
       if (v?.outcome === 'onboarded') return;
       const due = v?.revisitOn && day(v.revisitOn) <= today;
@@ -79,13 +87,56 @@ export function buildBeat(contacts, user, { visits = [], today, start = null, si
       });
     });
   }
-  cands.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
-  const picked = cands.slice(0, size);
-  const ordered = routeOrder(picked, start);
+  return cands;
+}
+
+/** Number stops in route order from a start point, with directions and running distance. */
+export function sequence(stops, start, from = 0) {
+  const ordered = routeOrder(stops, start);
   let prev = isLatLng(start) ? start : null, km = 0;
   return ordered.map((s, i) => {
     if (prev && isLatLng(s)) km += distanceM(prev, s) / 1000;
     if (isLatLng(s)) prev = s;
-    return { ...s, seq: i + 1, directions: directionsUrl(s), kmFromStart: Math.round(km * 10) / 10 };
+    return { ...s, seq: from + i + 1, directions: directionsUrl(s), kmFromStart: Math.round(km * 10) / 10 };
   });
+}
+
+/**
+ * Build today's list: the best-scored stops, in route order from where the rep is.
+ * contacts: [{id, ...contact}]   visits: [{contactId, stopId, at, outcome, revisitOn}] (recent, all reps)
+ * Returns stops in route order, each with what the rep needs (phones only for these stops).
+ */
+export function buildBeat(contacts, user, { visits = [], today, start = null, size = BEAT_SIZE, areas = null, exclude = null } = {}) {
+  const cands = candidates(contacts, user, { visits, today, areas, exclude });
+  cands.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+  return sequence(cands.slice(0, size), start);
+}
+
+/** "Add nearby": the n closest open stops to where the rep stands now (unlocated ones are left out). */
+export function nearbyStops(contacts, user, { visits = [], today, pos, n = 5, areas = null, exclude = null } = {}) {
+  if (!isLatLng(pos)) return [];
+  return candidates(contacts, user, { visits, today, areas, exclude })
+    .filter((s) => isLatLng(s))
+    .map((s) => ({ s, d: distanceM(pos, s) }))
+    .sort((a, b) => a.d - b.d || b.s.score - a.s.score)
+    .slice(0, n).map((x) => x.s);
+}
+
+/**
+ * Which localities to cover today. One row per locality in the patch: open stops, revisits due, never visited,
+ * and how far it is from the rep. Sorted best first: due revisits weigh most, then open stops, minus distance.
+ */
+export function suggestAreas(contacts, user, { visits = [], today, pos = null, exclude = null } = {}) {
+  const rows = new Map(patchAreas(user).map((a) => [a, { area: a, zone: zoneOfArea('Pune', a), open: 0, due: 0, fresh: 0, km: null }]));
+  for (const s of candidates(contacts, user, { visits, today, exclude })) {
+    const r = rows.get(s.area); if (!r) continue;
+    r.open++; if (s.revisitDue) r.due++; if (!s.lastVisit) r.fresh++;
+  }
+  for (const r of rows.values()) {
+    const ll = AREA_LL[r.area];
+    if (ll && isLatLng(pos)) r.km = Math.round(distanceM(pos, { lat: ll[0], lng: ll[1] }) / 100) / 10;
+    r.rank = r.due * 3 + Math.min(r.open, BEAT_SIZE) - (r.km ?? 0) * 0.8;
+  }
+  return [...rows.values()].sort((a, b) => (b.open > 0) - (a.open > 0) || b.rank - a.rank || a.area.localeCompare(b.area))
+    .map(({ rank, ...r }) => r);
 }

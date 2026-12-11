@@ -19,7 +19,7 @@ export function makeRequireUser({ verify, lookup } = {}) {
       if (!id) return res.status(403).json({ error: 'phone_sign_in_required' });
       const u = await findUser(id);
       if (!u || u.active === false) return res.status(403).json({ error: 'not_registered' });
-      req.user = { id, uid: tok.uid, role: u.role === 'admin' ? 'admin' : 'rep', ...pickUser(u) };
+      req.user = { id, uid: tok.uid, role: String(u.role || '').trim().toLowerCase() === 'admin' ? 'admin' : 'rep', ...pickUser(u) };
       next();
     } catch (e) {
       res.status(401).json({ error: 'invalid_token' });

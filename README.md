@@ -16,12 +16,20 @@ Try the rep app without sign-in: serve `public/` and open `/rep/index.html?demo=
 
 ## Before going live (needs Abdal)
 1. Firebase Console → Authentication → turn on Phone sign-in.
-2. Create Hosting site `fridogt` and link a Web app to it (the rep app loads its config from `/__/firebase/init.js`).
+2. Create Hosting site `fridocare-gt` and link a Web app to it (the rep app loads its config from `/__/firebase/init.js`).
 3. Add the first admin by hand: Firestore `leads` → `gt_users/{91XXXXXXXXXX}` with `role: "admin"`, `name`, `active: true`.
 4. Grant the functions service account access to the `leads` database and the Places API (same as the dashboard).
-5. Deploy: `firebase deploy --only functions:gt,hosting:gt --project founders-office-dashboard`
+5. Proof photos go to the project's default Cloud Storage bucket (or set `GT_PROOF_BUCKET`), under `gt_proofs/{day}/{rep}/`. Make sure the bucket exists and the functions service account can write to it. The bucket stays private: admins see photos through `/api/admin/proof/{visitId}`.
+6. Firestore index: `gt_beats` is queried by `day` (single field, automatic).
+7. Deploy: `firebase deploy --only functions:gt,hosting:gt --project founders-office-dashboard`
+
+## Day plan and visit proof
+- **Start my day:** the rep picks 1 to 4 localities from their patch. The app ranks them by revisits due, open clinics and distance. The list is built once from the rep's GPS and saved in `gt_beats/{rep}_{day}` with no phones. Stops held by another rep today are left out.
+- During the day the rep can **Change** area (visited and skipped stops stay done), use **Add nearby** (the 5 closest open clinics), and **Skip** a clinic with a reason. Skips stay on the plan, not on the contact.
+- **Visit report:** a camera photo stamped with the clinic, time and GPS, plus the GPS fix and a Google Maps link, the status (outcome), a summary of at least 10 characters, and optional tags (brochure shared, code shared, and so on). A photo taken more than 15 minutes before the GPS reading gets `photoStale`. It is shown for review and does not change points.
+- Admin: `GET /api/admin/plans` (today's plans and skip reasons), `GET /api/admin/proof/{visitId}` (the photo). The overview live list now carries summary, tags, photo and map link.
 
 ## Invite attribution
 - Play Store: the link carries `referrer=utm_source=gt_field&utm_medium=whatsapp&utm_campaign=CODE`.
 - App Store: the link carries `ct=CODE`. Apple only records it when the provider token `pt` is set: put it in `functions/src/invite.js` (`iosProviderToken`).
-- The sign-up code is the same CODE. The Frido Care app has to accept and store it for install-to-partner attribution.
+- CODE is the rep's onboarding code issued by the Frido Care backend. An admin loads the codes with `POST /api/admin/codes` (`{ codes: [{ phone, code }] }`); a rep with no code sees "not set yet".

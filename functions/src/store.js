@@ -1,11 +1,14 @@
 // Firestore reads and writes for the GT app. Everything else is pure and tested without Firestore.
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { getStorage } from 'firebase-admin/storage';
 import { db, app, COL } from './db.js';
 import { kvFromFirestore } from './firestore-kv.js';
 
 const FIELDS = ['segment', 'org_name', 'name', 'address', 'city', 'area', 'zone', 'lat', 'lng', 'phones', 'dnc', 'status', 'branches'];
 const CACHE_MS = 5 * 60 * 1000;
 let cache = null;
+
+const bucket = () => (process.env.GT_PROOF_BUCKET ? getStorage(app()).bucket(process.env.GT_PROOF_BUCKET) : getStorage(app()).bucket());
 
 export function makeStore() {
   return {
@@ -44,6 +47,31 @@ export function makeStore() {
       await b.commit();
     },
 
+    // Day plans: gt_beats/{repId}_{day}
+    async plan(repId, day) {
+      const s = await db().collection(COL.gtBeats).doc(`${repId}_${day}`).get();
+      return s.exists ? s.data() : null;
+    },
+    async savePlan(plan) { await db().collection(COL.gtBeats).doc(`${plan.repId}_${plan.day}`).set(plan); },
+    async plansOn(day) {
+      const s = await db().collection(COL.gtBeats).where('day', '==', day).get();
+      return s.docs.map((d) => d.data());
+    },
+
+    // Proof photos in Cloud Storage (default bucket, or GT_PROOF_BUCKET). Private: admins read them through the API.
+    async savePhoto(path, buf) {
+      await bucket().file(path).save(buf, { contentType: 'image/jpeg', resumable: false, metadata: { cacheControl: 'private, max-age=0' } });
+    },
+    async photo(path) {
+      const f = bucket().file(path);
+      const [ok] = await f.exists();
+      return ok ? (await f.download())[0] : null;
+    },
+    async visit(id) {
+      const s = await db().collection(COL.gtVisits).doc(id).get();
+      return s.exists ? { id: s.id, ...s.data() } : null;
+    },
+
     async reps() {
       const s = await db().collection(COL.gtUsers).get();
       return s.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -63,6 +91,14 @@ export function makeStore() {
       const s = await db().collection(COL.gtInvites).doc(code).get();
       return s.exists ? s.data() : null;
     },
+
+    async createInvite(inv) { await db().collection(COL.gtSends).doc(inv.id).set({ ...inv, created_at: FieldValue.serverTimestamp() }); },
+    async getInvite(id) { const s = await db().collection(COL.gtSends).doc(id).get(); return s.exists ? s.data() : null; },
+    async logInviteClick(id, kind) {
+      await db().collection(COL.gtSends).doc(id).set({ clicks: { [kind]: FieldValue.increment(1) }, first: {}, last_click_at: FieldValue.serverTimestamp() }, { merge: true });
+    },
+    async invitesByRep(repId) { const s = await db().collection(COL.gtSends).where('repId', '==', repId).get(); return s.docs.map((d) => d.data()); },
+    async invitesAll() { const s = await db().collection(COL.gtSends).orderBy('at', 'desc').limit(500).get(); return s.docs.map((d) => d.data()); },
 
     async runs(limit = 300) {
       const s = await db().collection(COL.runs).orderBy('at', 'desc').limit(limit).get();

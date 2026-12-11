@@ -6,7 +6,7 @@ is SHARED with the Founders Office Dashboard (repo junedsmMyF/Walkin-dashboard).
 ## Layout
 - `functions/` Cloud Functions codebase `gt` (function `gtApi`, Express). Never touch codebases `app` or `leaddb`.
 - `public/rep/` rep web app (phone-first). `public/admin/` admin + Source Lab.
-- Hosting target `gt` → site `fridogt`.
+- Hosting target `gt` → site `fridocare-gt`.
 
 ## Rules
 - Contacts: `contacts/{phoneId}` (digits, no "+") or `nophone:<hash>`. Visits are touchpoints in `contacts/{id}/touchpoints`, so they reach the dashboard funnel through the existing BigQuery sync.

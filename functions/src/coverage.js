@@ -2,6 +2,7 @@
 import { ZONES, AREAS, zoneOfArea } from './sourcelab.js';
 import { placeOf, mobilesOf } from './beat.js';
 import { segOf, stageOf } from './leadmodel.js';
+import { AREA_LL } from './geoareas.js';
 
 export const RECENT_DAYS = 30; // a locality scouted this recently is skipped by the planner
 
@@ -70,4 +71,29 @@ export function scoutedForPlanner(runs, now = new Date().toISOString()) {
     if ((Date.parse(now) - Date.parse(at)) / 86400000 < RECENT_DAYS) out[a] = at;
   }
   return out;
+}
+
+/**
+ * Lead map for admins, with no names or phone numbers.
+ * areas: one bubble per locality (counts by segment and funnel stage, visited count).
+ * points: contacts that have an exact location (rounded to ~10 m): [lat, lng, segment, stage, hasMobile].
+ * other: contacts that can't be placed (other cities, or no locality), counted by city.
+ */
+export function leadMap(contacts, visits = [], { city = 'Pune' } = {}) {
+  const visited = new Set(visits.map((v) => v.contactId));
+  const areas = {}, points = [], other = {}; const totals = { contacts: 0, placed: 0, exact: 0, mobile: 0, dnc: 0, visited: 0, byStage: [0, 0, 0, 0, 0], bySegment: {} };
+  for (const c of contacts) {
+    const p = placeOf(c), seg = segOf(c.segment), st = stageOf(c.status), mob = mobilesOf(c).length ? 1 : 0;
+    totals.contacts++; totals.byStage[st]++; totals.bySegment[seg] = (totals.bySegment[seg] || 0) + 1; if (mob) totals.mobile++; if (c.dnc) totals.dnc++; if (visited.has(c.id)) totals.visited++;
+    const inCity = p.city.toLowerCase() === city.toLowerCase();
+    const exact = Number.isFinite(c.lat) && Number.isFinite(c.lng);
+    if (inCity && exact) { points.push([Math.round(c.lat * 1e4) / 1e4, Math.round(c.lng * 1e4) / 1e4, seg, st, mob]); totals.exact++; }
+    if (inCity && p.area && AREA_LL[p.area]) {
+      const a = (areas[p.area] = areas[p.area] || { area: p.area, zone: zoneOfArea(city, p.area), lat: AREA_LL[p.area][0], lng: AREA_LL[p.area][1], contacts: 0, mobile: 0, uncalled: 0, visited: 0, converted: 0, bySegment: {} });
+      a.contacts++; a.bySegment[seg] = (a.bySegment[seg] || 0) + 1; if (mob) a.mobile++; if (st === 0 && mob && !c.dnc) a.uncalled++; if (st === 4) a.converted++; if (visited.has(c.id)) a.visited++;
+      totals.placed++;
+    } else if (!(inCity && exact)) { const k = inCity ? `${city} (no locality)` : (p.city || 'No city'); other[k] = (other[k] || 0) + 1; }
+  }
+  return { city, totals, areas: Object.values(areas).sort((a, b) => b.contacts - a.contacts), points,
+    other: Object.entries(other).map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n).slice(0, 20) };
 }

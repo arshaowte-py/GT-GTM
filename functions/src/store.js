@@ -3,8 +3,9 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import { db, app, COL } from './db.js';
 import { kvFromFirestore } from './firestore-kv.js';
+import { mergeSession } from './sessions.js';
 
-const FIELDS = ['segment', 'org_name', 'name', 'address', 'city', 'area', 'zone', 'lat', 'lng', 'phones', 'dnc', 'status', 'branches', 'web', 'enriched_at', 'site_searched_at'];
+const FIELDS = ['segment', 'org_name', 'name', 'address', 'city', 'area', 'zone', 'lat', 'lng', 'phones', 'dnc', 'status', 'branches', 'web', 'enriched_at', 'site_searched_at', 'wa_optin'];
 const CACHE_MS = 5 * 60 * 1000;
 // Sheet imports stored lat/lng as text. Read them as numbers so maps, routes and check-in distances work.
 const num = (v) => { const n = typeof v === 'number' ? v : parseFloat(String(v ?? '').trim()); return Number.isFinite(n) ? n : null; };
@@ -138,6 +139,18 @@ export function makeStore() {
       await ref.set(patch, { merge: true });
     },
     async saveRun(log) { await db().collection(COL.runs).doc(log.runId).set(log); },
+
+    // App heartbeats: one record per rep per day, merged in a transaction so two pings never lose each other.
+    async ping(repId, day, ping, at) {
+      const ref = db().collection(COL.gtSessions).doc(`${repId}_${day}`);
+      return db().runTransaction(async (t) => {
+        const prev = (await t.get(ref)).data() || null;
+        const next = mergeSession(prev, ping, { repId, day, at });
+        t.set(ref, next);
+        return next;
+      });
+    },
+    async sessionsOn(day) { const s = await db().collection(COL.gtSessions).where('day', '==', day).get(); return s.docs.map((d) => d.data()); },
 
     async runs(limit = 300) {
       const s = await db().collection(COL.runs).orderBy('at', 'desc').limit(limit).get();

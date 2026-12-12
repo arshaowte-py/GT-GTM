@@ -69,6 +69,29 @@ export async function demoApi(path, body) {
       byRep: reps.map(([name], i) => { const sent = [38, 44, 12, 21][i], opened = Math.round(sent * [0.6, 0.55, 0.3, 0.5][i]); return { name, sent, fromVisit: Math.round(sent * 0.8), opened, brochure: Math.round(opened * 0.6), store: Math.round(opened * 0.5), installs: 0, signups: 0, openRate: Math.round(100 * opened / sent), storeRate: Math.round(50 * opened / sent), medianHoursToOpen: [0.8, 1.6, 6.2, 2.1][i] }; }) };
   }
   if (path === '/admin/installs') return { saved: body.rows.length, bad: [], unknownCodes: [] };
+  if (path === '/admin/import/fieldassist') return { found: 111, add: 108, update: 3, skipped: { inactive: 104, notField: 0, badPhone: 0, duplicate: 0 }, applied: !!body.apply,
+    byRegion: [['Maharashtra', 29], ['Uttar Pradesh', 10], ['West Bengal', 8], ['Delhi', 7], ['Karnataka', 7]].map(([region, n]) => ({ region, n })), sample: [] };
+  if (path === '/admin/leadplan') {
+    const lp = reps.map(([name, phone, loc], i) => ({ name, phone, perDay: 15, workDays: [3, 6, 6, 5][i], target: 15 * [3, 6, 6, 5][i], open: [118, 64, 31, 92][i], fresh: [80, 40, 22, 60][i], revisits: [6, 9, 2, 4][i],
+      plan: Math.min(15 * [3, 6, 6, 5][i], [118, 64, 31, 92][i]), short: Math.max(0, 15 * [3, 6, 6, 5][i] - [118, 64, 31, 92][i]), areas: loc.map((a, j) => ({ area: a, open: 30 - j * 7 })),
+      add: [0, 26, 59, 0][i] ? [{ area: ['', 'Karve Nagar', 'Pimple Saudagar', ''][i], leads: [0, 41, 37, 0][i] }, { area: ['', 'Erandwane', 'Chinchwad', ''][i], leads: [0, 22, 30, 0][i] }] : [] }));
+    const covered = new Set(reps.flatMap((r) => r[2]));
+    const ar = areas.map((a) => ({ area: a.area, zone: a.zone, leads: a.uncalled, mobile: Math.round(a.uncalled * 0.9), optedIn: 0, needsOptIn: Math.round(a.uncalled * 0.9), reps: reps.filter((r) => r[2].includes(a.area)).map((r) => r[0]), channel: covered.has(a.area) ? 'field' : 'remote' }));
+    const remote = ar.filter((a) => a.channel === 'remote').sort((a, b) => b.leads - a.leads);
+    const f = ar.filter((a) => a.channel === 'field').reduce((n, a) => n + a.leads, 0), o = remote.reduce((n, a) => n + a.leads, 0);
+    return { today: 'demo', week: '2026-12-07', channels: [['field', 'Field visit', 'GT field team', f], ['whatsapp', 'WhatsApp campaign', 'Growth team', 0], ['optin', 'Needs opt-in first', 'Growth team', Math.round(o * 0.9)], ['hold', 'Hold: no mobile', 'Source Lab (enrich)', Math.round(o * 0.1)], ['corporate', 'Corporate sales', 'EWA corporate team', 214]].map(([id, label, team, leads]) => ({ id, label, team, leads })),
+      reps: lp, areas: ar.sort((a, b) => (a.channel === b.channel ? b.leads - a.leads : a.channel === 'field' ? -1 : 1)), remote, outsidePune: 310, totals: { reps: 4, weekTarget: lp.reduce((n, r) => n + r.plan, 0), coveredAreas: covered.size, remoteAreas: remote.length } };
+  }
+  if (path === '/admin/live') {
+    const m = (min) => new Date(now - min * 6e4).toISOString();
+    const rows = [
+      { name: 'Asha Demo', phone: '••••••0821', status: 'online', loc: 'on', locSince: m(190), offCount: 0, firstAt: m(200), lastAt: m(2), opens: 3, started: true, startedAt: m(185), areas: ['Baner', 'Aundh'], visits: 6, target: 15, platform: 'android', version: '2.1', installed: true },
+      { name: 'Ravi Demo', phone: '••••••0412', status: 'online', loc: 'off', locSince: m(24), offCount: 2, firstAt: m(170), lastAt: m(4), opens: 2, started: true, startedAt: m(160), areas: ['Kothrud'], visits: 9, target: 15, platform: 'android', version: '2.1', installed: false },
+      { name: 'Imran Demo', phone: '••••••0931', status: 'idle', loc: 'on', locSince: m(120), offCount: 0, firstAt: m(130), lastAt: m(38), opens: 1, started: true, startedAt: m(118), areas: ['Kharadi', 'Viman Nagar'], visits: 5, target: 15, platform: 'iphone', version: '2.1', installed: true },
+      { name: 'Meera Demo', phone: '••••••0077', status: 'offline', loc: null, locSince: null, offCount: 0, firstAt: null, lastAt: null, opens: 0, started: false, startedAt: null, areas: [], visits: 0, target: 15, platform: null, version: null, installed: false },
+    ];
+    return { day: 'demo', at: m(0), totals: { reps: 4, online: 2, opened: 3, locOff: 1, started: 3, visits: 20 }, rows };
+  }
   if (path === '/admin/codes') return { set: body.codes.length, unknownPhone: [], invalidCode: [], duplicate: [] };
   return { ok: true };
 }

@@ -52,6 +52,22 @@ svg { display: block; }
 .bar i { display: block; height: 100%; background: var(--ink); border-radius: 999px; width: 0; transition: width .6s var(--ease); }
 .bar.done i { background: var(--green); }
 
+/* ---------- location pill ---------- */
+.head-side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.locpill { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 6px 12px 6px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap; background: var(--paper); border: 1.5px solid var(--line); }
+.locpill i { width: 9px; height: 9px; border-radius: 50%; background: var(--ink-3); flex: none; }
+.locpill.on { color: var(--green); border-color: #BFE5CC; background: var(--green-50); }
+.locpill.on i { background: var(--green); box-shadow: 0 0 0 3px rgba(18, 140, 58, .18); }
+.locpill.off { color: var(--red); border-color: #F2C4C4; background: var(--red-50); }
+.locpill.off i { background: var(--red); animation: blink 1.6s ease-in-out infinite; }
+.locpill.ask { color: var(--ink-2); }
+@keyframes blink { 50% { opacity: .35; } }
+.flow-clinic .locpill { margin-left: auto; flex: none; font-size: 12px; min-height: 30px; padding: 5px 10px 5px 9px; }
+.steps-list { margin: 0; padding: 0 0 0 22px; display: grid; gap: 10px; font-size: 15px; line-height: 1.45; }
+.steps-list b { font-weight: 600; }
+#loc-root .scrim { z-index: 45; }
+#loc-root .sheet { z-index: 46; }
+
 /* ---------- body ---------- */
 main, .body { padding: 0 var(--pad); }
 .label { font-size: 12px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); margin: 24px 0 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -204,8 +220,10 @@ main, .body { padding: 0 var(--pad); }
 .steps i { height: 4px; border-radius: 2px; background: var(--line); }
 .steps i.on { background: var(--ink); }
 .flow-clinic { display: flex; align-items: center; gap: 10px; padding: 14px var(--pad) 0; }
-.flow-clinic i { flex: none; width: 36px; height: 36px; border-radius: 12px; background: var(--yellow-50); display: grid; place-items: center; }
-.flow-clinic i svg { width: 18px; height: 18px; }
+.flow-clinic > i { flex: none; width: 36px; height: 36px; border-radius: 12px; background: var(--yellow-50); display: grid; place-items: center; }
+.flow-clinic > i svg { width: 18px; height: 18px; }
+.flow-clinic > div { min-width: 0; }
+.flow-clinic > div b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .flow-clinic b { display: block; font-weight: 600; font-size: 15px; line-height: 1.25; }
 .flow-clinic span { font-size: 13px; color: var(--ink-2); }
 .flow-body { flex: 1; overflow-y: auto; padding: 20px var(--pad) 12px; overscroll-behavior: contain; }

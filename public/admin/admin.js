@@ -7,7 +7,7 @@ const DEMO = new URLSearchParams(location.search).has('demo');
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => Number(n || 0).toLocaleString('en-IN');
-const S = { navMin: (() => { try { return localStorage.getItem('gt-nav-min') === '1'; } catch { return false; } })(), navOpen: false, closed: (() => { try { return JSON.parse(localStorage.getItem('gt-nav-closed') || '{}'); } catch { return {}; } })(), tab: 'plans', field: null, fday: '', ffilter: 'all', frep: '', photos: {}, me: null, map: null, metric: 'contacts', sel: null, lab: null, areas: null, runs: null, plan: null, log: '', reps: null, over: null, busy: false };
+const S = { navMin: (() => { try { return localStorage.getItem('gt-nav-min') === '1'; } catch { return false; } })(), navOpen: false, closed: (() => { try { return JSON.parse(localStorage.getItem('gt-nav-closed') || '{}'); } catch { return {}; } })(), tab: 'live', live: null, field: null, fday: '', ffilter: 'all', frep: '', photos: {}, me: null, map: null, metric: 'contacts', sel: null, lab: null, areas: null, runs: null, plan: null, log: '', reps: null, over: null, busy: false };
 
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2600); }
 let getToken = async () => null, demo = null;
@@ -301,7 +301,18 @@ function viewTeam() {
     <section class="panel"><h2>Load onboarding codes</h2><div class="sub">Paste the codes from the Frido Care backend, one rep per line: mobile number, then code.</div>
       <form id="codes"><textarea class="bulk" name="rows" placeholder="9876543210, FC-ASHA01&#10;9876500000, FC-RAVI02"></textarea><button class="btn dark" style="margin-top:12px">Load codes</button></form>
       <div class="log" id="codelog"></div></section>
-  </div>`;
+  </div>
+  <section class="panel"><div class="phead"><div><h2>Import from FieldAssist</h2><div class="sub">Upload the Users export (Master Management → User → Download). Active field users are added as reps, switched off until you give them localities and turn them on. People already here keep their role, status, name and code. Numbers stay on the server; you see the last 4 digits.</div></div></div>
+    <form id="faimport"><input type="file" name="file" accept=".csv,text/csv" required> <button class="btn dark">Preview</button></form>
+    <div id="fapreview">${faPreview()}</div></section>`;
+}
+function faPreview() {
+  const p = S.fa; if (!p) return '';
+  const sk = p.skipped, skip = [[sk.inactive, 'inactive'], [sk.notField, 'not field'], [sk.badPhone, 'no valid mobile'], [sk.duplicate, 'repeated']].filter(([n]) => n).map(([n, l]) => `${n} ${l}`).join(', ');
+  return `<div class="kpis" style="margin-top:16px"><div class="kpi"><b>${fmt(p.found)}</b><span>Active field users</span></div><div class="kpi"><b>${fmt(p.add)}</b><span>New reps (switched off)</span></div><div class="kpi"><b>${fmt(p.update)}</b><span>Already here, details refreshed</span></div></div>
+    ${skip ? `<p class="sub" style="margin-top:10px">Left out: ${esc(skip)}.</p>` : ''}
+    <div class="scroll" style="margin-top:12px"><table><tr><th>Region</th><th class="r">Reps</th></tr>${p.byRegion.map((r) => `<tr><td>${esc(r.region)}</td><td class="r">${r.n}</td></tr>`).join('')}</table></div>
+    ${p.applied ? '<p style="margin-top:12px"><span class="pillx ok">Imported</span> Give each rep localities above, then turn them on.</p>' : `<button class="btn dark" style="margin-top:16px" data-act="faapply">Import ${fmt(p.add)} new, refresh ${fmt(p.update)}</button>`}`;
 }
 
 // ---------- Weekly beat calendar (Team tab) ----------
@@ -370,12 +381,100 @@ async function loadInvites() {
   if (S.tab === 'invites') render();
 }
 
+// ---------- Live: who has the app open, location on or off ----------
+// Heartbeats come from the rep app (open, back on screen, every 5 minutes, location change). They never carry a
+// position, only whether the phone shares location with the app.
+const STATUS = { online: 'Online', idle: 'Idle', offline: 'Offline' };
+const PLATFORM = { android: 'Android', iphone: 'iPhone', desktop: 'Computer', other: 'Other' };
+const hm = (iso) => (iso ? new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '–');
+function ago(iso) {
+  if (!iso) return 'Not today';
+  const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  return m < 1 ? 'Just now' : m < 60 ? `${m} min ago` : `${hm(iso)}`;
+}
+function locCell(r) {
+  if (!r.loc) return '<span class="muted">–</span>';
+  const t = { on: ['ok', 'On'], off: ['bad', 'Off'], ask: ['', 'Not shared yet'], unknown: ['', 'Unknown'] }[r.loc] || ['', r.loc];
+  return `<span class="pillx ${t[0]}">${t[1]}</span>${r.locSince ? ` <span class="muted">since ${hm(r.locSince)}</span>` : ''}${r.offCount > 1 ? ` <span class="muted">· off ${r.offCount}×</span>` : ''}`;
+}
+function viewLive() {
+  const L = S.live;
+  if (!L) return '<div class="kpis wide">' + '<div class="kpi"><div class="sk" style="height:52px"></div></div>'.repeat(5) + '</div><section class="panel" style="margin-top:16px"><div class="sk" style="height:280px"></div></section>';
+  const t = L.totals;
+  return `<div class="kpis wide">
+    <div class="kpi"><b>${fmt(t.online)}<small> / ${fmt(t.reps)}</small></b><span>Online now</span></div>
+    <div class="kpi"><b>${fmt(t.opened)}</b><span>Opened the app today</span></div>
+    <div class="kpi ${t.locOff ? 'warn' : ''}"><b>${fmt(t.locOff)}</b><span>Location off now</span></div>
+    <div class="kpi"><b>${fmt(t.started)}</b><span>Started their day</span></div>
+    <div class="kpi"><b>${fmt(t.visits)}</b><span>Visits today</span></div>
+  </div>
+  <section class="panel" style="margin-top:16px"><div class="phead"><div><h2>Team today</h2><div class="sub">Online means the app was open in the last 10 minutes, idle in the last hour. Location shows whether the phone shares it with the app; positions are only taken at check-in. Refreshes every minute.</div></div></div>
+    <div class="scroll"><table>
+    <tr><th>Rep</th><th>Status</th><th>Location</th><th>Last seen</th><th>First open</th><th>Day</th><th class="r">Visits</th><th>App</th></tr>
+    ${L.rows.map((r) => `<tr><td><b>${esc(r.name || 'Rep')}</b> <span class="muted">${esc(r.phone)}</span></td>
+      <td class="nowrap"><span class="dot ${r.status}"></span>${STATUS[r.status]}</td>
+      <td class="nowrap">${locCell(r)}</td>
+      <td class="nowrap">${ago(r.lastAt)}</td>
+      <td class="nowrap">${hm(r.firstAt)}${r.opens > 1 ? ` <span class="muted">· ${r.opens} opens</span>` : ''}</td>
+      <td>${r.started ? `Started ${hm(r.startedAt)}${r.areas.length ? ` <span class="muted">· ${esc(r.areas.join(', '))}</span>` : ''}` : '<span class="muted">Not started</span>'}</td>
+      <td class="r nowrap">${r.visits} <span class="muted">/ ${r.target}</span></td>
+      <td class="nowrap">${r.platform ? `${PLATFORM[r.platform] || r.platform}${r.version ? ` <span class="muted">v${esc(r.version)}</span>` : ''}${r.installed ? ' <span class="pillx">Home screen</span>' : ''}` : '<span class="muted">–</span>'}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">No field reps yet. Add them on the Team page.</td></tr>'}
+    </table></div></section>`;
+}
+let liveTimer = null;
+async function loadLive() {
+  clearInterval(liveTimer);
+  liveTimer = setInterval(() => { if (S.tab === 'live' && !document.hidden) loadLive(); else clearInterval(liveTimer); }, 60000);
+  try { S.live = await api('/admin/live'); } catch (e) { fail(e); }
+  if (S.tab === 'live') render();
+}
+
+// ---------- Lead plans: which channel works each lead, and this week's plan per rep ----------
+const CH_PILL = { field: 'ok', whatsapp: 'ok', optin: 'warn', hold: '', corporate: '' };
+function viewLeads() {
+  const p = S.lp;
+  if (!p) return '<div class="kpis wide">' + '<div class="kpi"><div class="sk" style="height:52px"></div></div>'.repeat(5) + '</div><section class="panel" style="margin-top:16px"><div class="sk" style="height:320px"></div></section>';
+  const ch = Object.fromEntries(p.channels.map((c) => [c.id, c]));
+  const t = p.totals;
+  return `<div class="kpis wide">
+    ${p.channels.map((c) => `<div class="kpi ${c.id === 'optin' && c.leads ? 'warn' : ''}"><b>${fmt(c.leads)}</b><span>${esc(c.label)}</span></div>`).join('')}
+  </div>
+  <section class="panel" style="margin-top:16px"><div class="phead"><div><h2>This week, per rep</h2><div class="sub">Week from ${esc(p.week)}. Target = visits per day × days in the rep's weekly calendar (6 when none is set), capped by the open clinics in their localities. ${fmt(t.weekTarget)} visits planned across ${fmt(t.reps)} reps.</div></div></div>
+    <div class="scroll"><table>
+    <tr><th>Rep</th><th class="r">Days</th><th class="r">Per day</th><th class="r">Week target</th><th class="r">Open clinics</th><th class="r">New</th><th class="r">Revisits due</th><th>Where to go first</th><th>To fill the week</th></tr>
+    ${p.reps.map((r) => `<tr><td><b>${esc(r.name || 'Rep')}</b> <span class="muted">${esc(r.phone)}</span></td><td class="r">${r.workDays}</td><td class="r">${r.perDay}</td>
+      <td class="r"><b>${r.plan}</b>${r.plan < r.target ? ` <span class="muted">of ${r.target}</span>` : ''}</td><td class="r">${fmt(r.open)}</td><td class="r">${fmt(r.fresh)}</td><td class="r">${fmt(r.revisits)}</td>
+      <td>${r.areas.slice(0, 4).map((a) => `${esc(a.area)} <span class="muted">${a.open}</span>`).join(', ') || '<span class="muted">No open clinics</span>'}</td>
+      <td>${r.short ? `<span class="pillx warn">${r.short} short</span> ${r.add.length ? 'Add ' + r.add.map((a) => `${esc(a.area)} <span class="muted">${a.leads}</span>`).join(', ') : '<span class="muted">Source more clinics</span>'}` : '<span class="pillx ok">Full week</span>'}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">No field reps yet. Add them on the Team page.</td></tr>'}
+    </table></div></section>
+  <div class="grid2 even">
+  <section class="panel"><h2>Who uses which leads</h2><div class="sub">Every open lead goes to one channel. Do-not-contact and converted leads are left out.</div><div class="scroll"><table>
+    <tr><th>Channel</th><th>Team</th><th class="r">Leads</th><th>Rule</th></tr>
+    <tr><td><span class="pillx ok">${esc(ch.field.label)}</span></td><td>${esc(ch.field.team)}</td><td class="r">${fmt(ch.field.leads)}</td><td>Physio clinics in a locality a rep covers</td></tr>
+    <tr><td><span class="pillx ok">${esc(ch.whatsapp.label)}</span></td><td>${esc(ch.whatsapp.team)}</td><td class="r">${fmt(ch.whatsapp.leads)}</td><td>No rep there, and WhatsApp opt-in recorded</td></tr>
+    <tr><td><span class="pillx warn">${esc(ch.optin.label)}</span></td><td>${esc(ch.optin.team)}</td><td class="r">${fmt(ch.optin.leads)}</td><td>No rep there, a mobile but no opt-in: call first or ask for opt-in. No blasts.</td></tr>
+    <tr><td><span class="pillx">${esc(ch.hold.label)}</span></td><td>${esc(ch.hold.team)}</td><td class="r">${fmt(ch.hold.leads)}</td><td>No rep there and no mobile: enrich in Source Lab</td></tr>
+    <tr><td><span class="pillx">${esc(ch.corporate.label)}</span></td><td>${esc(ch.corporate.team)}</td><td class="r">${fmt(ch.corporate.leads)}</td><td>Corporate offices (EWA)</td></tr>
+  </table></div></section>
+  <section class="panel"><h2>Where no rep works</h2><div class="sub">Localities with leads but no field rep, busiest first. Hire or extend a rep's patch here, or run an opt-in campaign.</div><div class="scroll"><table>
+    <tr><th>Locality</th><th>Zone</th><th class="r">Leads</th><th class="r">With mobile</th><th class="r">Opted in</th></tr>
+    ${p.remote.slice(0, 15).map((a) => `<tr><td><b>${esc(a.area)}</b></td><td>${esc(a.zone)}</td><td class="r">${fmt(a.leads)}</td><td class="r">${fmt(a.mobile)}</td><td class="r">${fmt(a.optedIn)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Every locality with leads has a rep.</td></tr>'}
+  </table></div></section>
+  </div>
+  <section class="panel"><h2>Channel by locality</h2><div class="sub">Pune localities with leads or a rep.${p.outsidePune ? ` ${fmt(p.outsidePune)} leads have no Pune locality and are not shown.` : ''}</div><div class="scroll"><table>
+    <tr><th>Locality</th><th>Zone</th><th>Channel</th><th>Reps</th><th class="r">Leads</th><th class="r">With mobile</th><th class="r">Opted in</th></tr>
+    ${p.areas.map((a) => `<tr><td><b>${esc(a.area)}</b></td><td>${esc(a.zone)}</td><td>${a.channel === 'field' ? '<span class="pillx ok">Field</span>' : '<span class="pillx">Remote</span>'}</td><td>${esc(a.reps.join(', ')) || '<span class="muted">–</span>'}</td><td class="r">${fmt(a.leads)}</td><td class="r">${fmt(a.mobile)}</td><td class="r">${fmt(a.optedIn)}</td></tr>`).join('')}
+  </table></div></section>`;
+}
+async function loadLeads() { try { S.lp = await api('/admin/leadplan'); } catch (e) { fail(e); } if (S.tab === 'leads') render(); }
+
 // ---------- shell ----------
 const PAGES = {
+  live: { label: 'Live', icon: 'pulse' }, leads: { label: 'Lead plans', icon: 'target' },
   plans: { label: 'Beat plans', icon: 'route' }, field: { label: 'Field review', icon: 'camera' }, invites: { label: 'Invites', icon: 'send' },
   map: { label: 'Lead map', icon: 'map' }, lab: { label: 'Source Lab', icon: 'flask' }, team: { label: 'Team', icon: 'users' }, calendar: { label: 'Weekly calendar', icon: 'calendar' }, access: { label: 'Access', icon: 'gear' },
 };
-const NAV = [{ items: ['plans', 'field', 'invites', 'map'] }, { title: 'Growth', items: ['lab'] }, { title: 'Setup', items: ['team', 'calendar', 'access'] }];
+const NAV = [{ items: ['live', 'plans', 'field', 'invites', 'map'] }, { title: 'Growth', items: ['leads', 'lab'] }, { title: 'Setup', items: ['team', 'calendar', 'access'] }];
 const canAccess = () => DEMO || S.me?.stfRole === 'super_admin';
 const BP = planner({ S, api: (p, b) => api(p, b), render: () => render(), toast: (m) => toast(m), esc, fmt });
 const fieldDay = () => S.fday || istToday();
@@ -416,7 +515,7 @@ function stripMetrics() {
   return m.map(([l, v], i) => `<div class="sm ${i === 3 && v ? 'warn' : ''}"><span>${l}</span><b>${fmt(v)}</b></div>`).join('');
 }
 function render() {
-  const body = { plans: BP.view, field: viewField, invites: viewInvites, map: viewMap, lab: viewLab, team: viewTeam, calendar: viewCalPage, access: viewAccess }[S.tab]();
+  const body = { live: viewLive, leads: viewLeads, plans: BP.view, field: viewField, invites: viewInvites, map: viewMap, lab: viewLab, team: viewTeam, calendar: viewCalPage, access: viewAccess }[S.tab]();
   document.title = `${PAGES[S.tab].label} · Frido Care Field`;
   const keep = document.querySelector('.side-nav')?.scrollTop || 0;
   $('#app').innerHTML = `<div class="shell ${S.navMin ? 'min' : ''} ${S.navOpen ? 'open' : ''}">${sidebar()}<div class="side-scrim" data-act="navclose"></div>
@@ -489,7 +588,7 @@ function go(tab) { S.tab = tab; S.navOpen = false; render(); LOAD[tab](); }
 async function loadMap() { try { S.map = await api('/admin/map'); } catch (e) { fail(e); } if (S.tab === 'map') render(); }
 async function loadLab() { try { [S.lab, S.areas, S.runs, S.enrich] = await Promise.all([api('/lab'), api('/lab/areas').then((r) => r.areas), api('/lab/runs').then((r) => r.runs), api('/lab/enrich')]); } catch (e) { fail(e); } if (S.tab === 'lab') render(); }
 async function loadTeam() { try { [S.reps, S.over] = await Promise.all([api('/admin/reps'), api('/admin/overview')]); } catch (e) { fail(e); } if (S.tab === 'team' || S.tab === 'calendar') render(); }
-const LOAD = { access: () => loadAccess(), calendar: () => S.reps || loadTeam(), plans: () => BP.load(), field: () => S.field || loadField(), invites: loadInvites, map: () => S.map || loadMap(), lab: () => S.lab || loadLab(), team: loadTeam };
+const LOAD = { live: loadLive, leads: () => S.lp || loadLeads(), access: () => loadAccess(), calendar: () => S.reps || loadTeam(), plans: () => BP.load(), field: () => S.field || loadField(), invites: loadInvites, map: () => S.map || loadMap(), lab: () => S.lab || loadLab(), team: loadTeam };
 
 document.addEventListener('click', (e) => {
   const t = e.target.closest('[data-tab],[data-metric],[data-area],[data-act],[data-ffilter],[data-photo],[data-bpday],[data-bprep],[data-bparea],[data-bpdel],[data-bpmove],[data-calday],[data-nav],[data-navsec],[data-actorreset],[data-accd],[data-accrm]'); if (!t) return;
@@ -504,6 +603,12 @@ document.addEventListener('click', (e) => {
   if (t.dataset.photo) { openPhoto(t.dataset.photo); return; }
   if (t.dataset.act === 'lbclose' || t.id === 'lightbox') { $('#lightbox').hidden = true; return; }
   if (t.dataset.act === 'freload') { S.field = null; render(); loadField(); return; }
+  if (t.dataset.act === 'faapply' && S.faCsv) {
+    t.disabled = true; t.textContent = 'Importing…';
+    api('/admin/import/fieldassist', { csv: S.faCsv, apply: true }).then((r) => { S.fa = r; S.faCsv = null; $('#fapreview').innerHTML = faPreview(); loadTeam(); toast(`${r.add} reps added, switched off`); })
+      .catch(() => { t.disabled = false; t.textContent = 'Try again'; toast('Import failed. Try again.'); });
+    return;
+  }
   if (t.dataset.tab) { go(t.dataset.tab); }
   else if (t.dataset.navsec) { S.closed[t.dataset.navsec] = !S.closed[t.dataset.navsec]; try { localStorage.setItem('gt-nav-closed', JSON.stringify(S.closed)); } catch { /* session only */ } render(); }
   else if (t.dataset.act === 'navmin') { S.navMin = !S.navMin; try { localStorage.setItem('gt-nav-min', S.navMin ? '1' : '0'); } catch { /* session only */ } render(); }
@@ -555,6 +660,10 @@ document.addEventListener('submit', async (e) => {
       let r; try { r = await api('/admin/installs', { rows }); } catch (x) { $('#instlog').textContent = 'Nothing loaded. Check each line: code, YYYY-MM-DD, installs, sign-ups.'; return; }
       $('#instlog').textContent = `${r.saved} loaded.` + (r.bad.length ? `\nLines not read: ${r.bad.join(', ')}` : '') + (r.unknownCodes.length ? `\nCodes not given to any rep: ${r.unknownCodes.join(', ')}` : '');
       S.fun = null; loadInvites();
+    } else if (f.id === 'faimport') {
+      const file = f.querySelector('input[type=file]').files[0]; if (!file) return toast('Pick the Users CSV');
+      if (file.size > 2e6) return toast('That file is too big for a Users export');
+      S.faCsv = await file.text(); S.fa = await api('/admin/import/fieldassist', { csv: S.faCsv }); $('#fapreview').innerHTML = faPreview();
     } else if (f.id === 'codes') {
       const rows = String(new FormData(f).get('rows') || '').split('\n').map((l) => l.split(/[,\t;]/).map((x) => x.trim())).filter((p) => p.length >= 2 && p[0]).map(([phone, code]) => ({ phone, code }));
       if (!rows.length) return toast('Paste at least one line: number, code');
@@ -666,11 +775,11 @@ async function enter() {
     return viaEmail ? emailStep(e.status === 401 ? 'That sign-in has ended. Sign in again.' : 'Could not open the admin. Try again.') : phoneStep('This number is not registered.');
   }
   if (S.me.role !== 'admin') { await signOut(); return; }
-  render(); BP.load(); loadOverview();
+  render(); LOAD[S.tab](); loadOverview();
 }
 getToken = async () => stfToken() || (fb?.currentUser ? fb.currentUser.getIdToken() : null);
 async function start() {
-  if (DEMO) { render(); BP.load(); loadOverview(); return; }
+  if (DEMO) { render(); LOAD[S.tab](); loadOverview(); return; }
   if (stfToken()) return enter();
   try { await loadFirebase(); }
   catch { return emailStep(); }   // phone sign-in could not load; email still works

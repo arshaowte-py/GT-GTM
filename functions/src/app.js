@@ -14,6 +14,9 @@ import { randomBytes } from 'node:crypto';
 import { distanceM, directionsUrl } from './geo.js';
 import { cleanCalendar, areasFor, runAutoPlan, WEEKDAYS } from './autoplan.js';
 import { inviteFunnel, cleanInstallRows } from './funnel.js';
+import { cleanPing, platformOfUa, liveRows } from './sessions.js';
+import { leadPlan } from './leadplan.js';
+import { fieldUsers, importPlan } from './fieldassist.js';
 
 const istNow = () => new Date().toISOString();
 const istDay = (iso = istNow()) => new Date(Date.parse(iso) + 5.5 * 3600000).toISOString().slice(0, 10);
@@ -24,7 +27,7 @@ export function createApp({ store, requireUser, now = istNow }) {
   const api = express.Router();
   // Visit reports carry a proof photo (≈150-400 KB as base64); everything else stays small.
   const small = express.json({ limit: '64kb' }), big = express.json({ limit: '3mb' });
-  api.use((req, res, next) => (req.path === '/rep/visit' ? big : small)(req, res, next));
+  api.use((req, res, next) => (req.path === '/rep/visit' || req.path === '/admin/import/fieldassist' ? big : small)(req, res, next));
   api.use(requireUser);
   const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => {
     console.error(req.path, e);
@@ -196,6 +199,13 @@ export function createApp({ store, requireUser, now = istNow }) {
     res.json({ invites: list.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 50).map((i) => ({ id: i.id, name: i.name, audience: i.audience, at: i.at, clicks: clicksOf(i) })) });
   }));
 
+  // App heartbeat: the app is open, and whether location is shared. Never a position.
+  api.post('/rep/ping', wrap(async (req, res) => {
+    const ping = cleanPing({ ...req.body, platform: req.body?.platform || platformOfUa(req.get('user-agent')) });
+    const at = now(), s = await store.ping(req.user.id, istDay(at), ping, at);
+    res.json({ ok: true, loc: s.loc });
+  }));
+
   // Weekly points table for the team: first names and points only.
   api.get('/rep/ranks', wrap(async (req, res) => {
     const today = istDay(now()), week = weekStart(now());
@@ -258,6 +268,17 @@ export function createApp({ store, requireUser, now = istNow }) {
     res.json(out);
   }));
 
+  // FieldAssist Users export → reps. apply=false previews; apply=true writes. New reps start switched off.
+  admin.post('/import/fieldassist', wrap(async (req, res) => {
+    let parsed;
+    try { parsed = fieldUsers(String(req.body?.csv || '')); } catch (e) { return res.status(400).json({ error: e.message }); }
+    const plan = importPlan(parsed, await store.reps());
+    const { writes, ...preview } = plan;
+    if (req.body?.apply !== true) return res.json({ ...preview, applied: false });
+    for (const w of writes) await store.saveRep(w.id, w.data);
+    res.json({ ...preview, applied: true });
+  }));
+
   admin.get('/overview', wrap(async (req, res) => {
     const today = istDay(now()), week = weekStart(now());
     const [reps, visits] = await Promise.all([store.reps(), store.visitsSince(week < today ? week : today)]);
@@ -270,6 +291,23 @@ export function createApp({ store, requireUser, now = istNow }) {
         .map((v) => ({ id: v.id, at: v.at, rep: v.repName, name: v.name, area: v.area, zone: v.zone, outcome: v.outcome, lat: v.lat, lng: v.lng, flagged: v.flagged, flagReason: v.flagReason, distanceM: v.distanceM,
           summary: v.summary || '', tags: (v.tags || []).map((t) => TAGS[t] || t), photo: !!v.photo, photoStale: !!v.photoStale, maps: v.maps || null })),
     });
+  }));
+
+  // Live: who has the app open today, location on or off, day started, visits against target. No phones, no positions.
+  admin.get('/live', wrap(async (req, res) => {
+    const day = istDay(now());
+    const [reps, sessions, plans, visits] = await Promise.all([store.reps(), store.sessionsOn(day), store.plansOn(day), store.visitsOn(day)]);
+    const out = liveRows({ reps, sessions, plans, visits, now: now() });
+    res.json({ day, at: now(), totals: out.totals, rows: out.rows.map(({ id, ...r }) => ({ ...r, phone: maskPhone(id) })) });
+  }));
+
+  // Lead plans: which channel works each open lead (field where a rep covers the locality, else remote), and a
+  // weekly plan and target per field rep. Counts only: no names of clinics, no phone numbers.
+  admin.get('/leadplan', wrap(async (req, res) => {
+    const today = istDay(now());
+    const [reps, contacts, visits] = await Promise.all([store.reps(), store.contacts(), store.visitsSince(daysAgo(60, now()))]);
+    const p = leadPlan({ contacts, reps, visits, today });
+    res.json({ ...p, week: weekStart(now()), reps: p.reps.map(({ id, ...r }) => ({ ...r, phone: maskPhone(id) })) });
   }));
 
   // Proof photo of one visit (admins only; the bucket itself stays private).

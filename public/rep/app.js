@@ -105,12 +105,80 @@ const errText = (e) => ERR[e.message] || (navigator.onLine ? 'Something went wro
 // ---------- location ----------
 function locate({ timeout = 15000, maximumAge = 0 } = {}) {
   return new Promise((resolve) => {
-    if (DEMO) return setTimeout(() => resolve({ lat: 18.5594, lng: 73.7868, accuracy: 18, at: Date.now() }), 700);
-    if (!navigator.geolocation) return resolve(null);
+    if (DEMO) return setTimeout(() => { fixResult(true); resolve({ lat: 18.5594, lng: 73.7868, accuracy: 18, at: Date.now() }); }, 700);
+    if (!navigator.geolocation) { fixResult(false); return resolve(null); }
     navigator.geolocation.getCurrentPosition(
-      (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy, at: Date.now() }),
-      () => resolve(null), { enableHighAccuracy: true, timeout, maximumAge });
+      (p) => { fixResult(true); resolve({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy, at: Date.now() }); },
+      () => { fixResult(false); resolve(null); }, { enableHighAccuracy: true, timeout, maximumAge });
   });
+}
+
+// ---------- location pill + app heartbeat ----------
+// The pill tells the rep, at a glance, whether the phone shares location with the app: green on, red off, grey not
+// asked yet. It reads the browser's permission and the result of the last location fix (a "granted" permission with
+// location switched off on the phone still fails, so it shows red). The heartbeat tells admins who has the app open
+// and the same on/off state. It never sends a position.
+const APP_VERSION = '2.1';
+let perm = null, lastFix = null; // perm: 'granted' | 'denied' | 'prompt' | null (no Permissions API)
+function locNow() {
+  if (perm === 'denied') return 'off';
+  if (perm === 'granted') return lastFix === false ? 'off' : 'on';
+  if (perm === 'prompt') return lastFix === true ? 'on' : 'ask';
+  return lastFix === true ? 'on' : lastFix === false ? 'off' : 'ask';
+}
+function fixResult(ok) { const was = locNow(); lastFix = ok; locChanged(was); }
+function locChanged(was) {
+  const now = locNow(); if (now === was) return;
+  document.querySelectorAll('.locpill').forEach((el) => { el.outerHTML = locPill(); });
+  ping('loc');
+}
+async function watchPerm() {
+  try {
+    const st = await navigator.permissions.query({ name: 'geolocation' });
+    const was = locNow(); perm = st.state; locChanged(was);
+    st.onchange = () => { const w = locNow(); perm = st.state; if (st.state === 'granted') lastFix = null; locChanged(w); if (st.state === 'granted') locate({ timeout: 8000, maximumAge: 60000 }); };
+  } catch { /* Safari before 16: the last fix decides */ }
+}
+const LOC_TEXT = { on: 'Location on', off: 'Location off', ask: 'Share location' };
+function locPill() {
+  const st = locNow();
+  return `<button class="locpill ${st}" data-act="locinfo" aria-label="${LOC_TEXT[st]}. Tap for details"><i></i>${LOC_TEXT[st]}</button>`;
+}
+function openLocInfo() {
+  const st = locNow();
+  if (st === 'ask') { locate({ timeout: 10000 }); return; } // the browser asks
+  const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const steps = ios
+    ? ['Open the iPhone <b>Settings</b> → <b>Privacy &amp; Security</b> → <b>Location Services</b>, and turn it on.', 'In the same list, open <b>Safari Websites</b> (or this app) and pick <b>While Using the App</b>.', 'Come back here and tap <b>Check again</b>.']
+    : ['Pull down from the top of the screen and turn on <b>Location</b>.', 'In Chrome, tap the icon left of the address, then <b>Permissions</b> → <b>Location</b> → <b>Allow</b>.', 'Come back here and tap <b>Check again</b>.'];
+  const root = $('#sheet-root'), flow = root.querySelector('.flow');
+  const host = flow ? document.body.appendChild(Object.assign(document.createElement('div'), { id: 'loc-root' })) : root;
+  host.innerHTML = `<div class="scrim" data-act="locclose"></div>
+  <section class="sheet" role="dialog" aria-modal="true" aria-label="Location">
+    <div class="sheet-top"><div><h2>${st === 'on' ? 'Location is on' : 'Location is off'}</h2><p>${st === 'on' ? 'Check-ins at the clinic earn full points.' : 'Visits saved without it earn 2 points and are checked by hand.'}</p></div><button class="x" data-act="locclose" aria-label="Close">${I.x}</button></div>
+    ${st === 'on' ? '' : `<ol class="steps-list">${steps.map((x) => `<li>${x}</li>`).join('')}</ol>`}
+    <button class="btn ${st === 'on' ? 'light' : 'dark'} wide" data-act="${st === 'on' ? 'locclose' : 'loccheck'}">${st === 'on' ? 'Done' : 'Check again'}</button>
+  </section>`;
+  host.classList.add('locsheet'); requestAnimationFrame(() => host.classList.add('open'));
+}
+function closeLocInfo() {
+  const host = $('#loc-root') || $('#sheet-root');
+  if (host.id === 'loc-root') { host.remove(); return; }
+  if (host.classList.contains('locsheet')) { host.classList.remove('open', 'locsheet'); setTimeout(() => { if (!sheetMode) host.innerHTML = ''; }, 320); }
+}
+async function checkLoc() {
+  const btn = $('[data-act="loccheck"]'); if (btn) { btn.disabled = true; btn.innerHTML = I.load + 'Checking…'; }
+  const fix = await locate({ timeout: 10000 }); if (fix) S.pos = fix;
+  closeLocInfo(); toast(fix ? 'Location is on' : 'Location is still off');
+}
+let pingTimer = null;
+function ping(ev) {
+  if (DEMO || !S.me) return;
+  api('/rep/ping', { ev, loc: locNow(), version: APP_VERSION, standalone: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true }).catch(() => { /* offline: the next one counts */ });
+}
+function startPings() {
+  watchPerm(); ping('open');
+  clearInterval(pingTimer); pingTimer = setInterval(() => { if (!document.hidden) ping('tick'); }, 5 * 60 * 1000);
 }
 function metres(a, b) {
   if (!a || !b || b.lat == null) return null;
@@ -178,7 +246,7 @@ function viewToday() {
   if (!t.plan && !S.pick) S.pick = defaultPick(t);
   if (!t.plan) return `
   <header class="head short">
-    <div class="head-row"><div><div class="hello">Hi, ${name}</div><h1>Plan your day</h1></div>${streakChip(g)}</div>
+    <div class="head-row"><div><div class="hello">Hi, ${name}</div><h1>Plan your day</h1></div><div class="head-side">${streakChip(g)}${locPill()}</div></div>
   </header>
   <main>${notes}
     <div class="label">Pick up to 4 areas<b id="pickn">${S.pick.size} picked</b></div>
@@ -190,7 +258,7 @@ function viewToday() {
   const next = t.stops[0], rest = t.stops.slice(1);
   return `
   <header class="head">
-    <div class="head-row"><div><div class="hello">Hi, ${name}</div><h1>${greeting()}</h1></div>${streakChip(g)}</div>
+    <div class="head-row"><div><div class="hello">Hi, ${name}</div><h1>${greeting()}</h1></div><div class="head-side">${streakChip(g)}${locPill()}</div></div>
     <div class="stats">
       <div class="stat"><b class="num">${m.done}<small>/${m.target}</small></b><span>Visits today</span></div>
       <div class="stat"><b class="num">${t.week.onboarded}<small>/${t.targets.onboardPerWeek}</small></b><span>Partners this week</span></div>
@@ -531,7 +599,7 @@ function drawFlow() {
       <h2>Report visit</h2><span class="count num">${v.step}/3</span>
     </div>
     <div class="steps" aria-hidden="true"><i class="on"></i><i class="${v.step > 1 ? 'on' : ''}"></i><i class="${v.step > 2 ? 'on' : ''}"></i></div>
-    <div class="flow-clinic"><i>${I.pin}</i><div><b>${esc(s.name)}</b><span>${esc(s.area || s.address || '')}</span></div></div>
+    <div class="flow-clinic"><i>${I.pin}</i><div><b>${esc(s.name)}</b><span>${esc(s.area || s.address || '')}</span></div>${locPill()}</div>
     <div class="flow-body" id="fbody">${stepBody()}</div>
     <input type="file" id="cam" accept="image/*" capture="environment" hidden>
     <div class="flow-foot"><div class="err" id="err"></div><div class="missing" id="missing"></div>
@@ -694,6 +762,9 @@ document.addEventListener('click', (e) => {
   const a = t.dataset.act;
   if (a === 'checkin') openCheckin(t.dataset.stop);
   else if (a === 'vnext' && visit) goStep(visit.step + 1);
+  else if (a === 'locinfo') openLocInfo();
+  else if (a === 'locclose') closeLocInfo();
+  else if (a === 'loccheck') checkLoc();
   else if (a === 'vback' && visit) goStep(visit.step - 1);
   else if (a === 'start' || a === 'restart') startDay();
   else if (a === 'changearea') openAreas();
@@ -718,7 +789,11 @@ document.addEventListener('input', (e) => {
   if (e.target.id === 'revisit' && visit) { visit.revisitOn = e.target.value; checkSave(); }
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ($('#sheet-root').classList.contains('open') || $('#sheet-root').classList.contains('flow-on'))) closeSheet(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me && Date.now() - (S.loadedAt || 0) > 120000) { S.loadedAt = Date.now(); loadToday({ quiet: true }); flushQueue(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !S.me) return;
+  ping('show');
+  if (Date.now() - (S.loadedAt || 0) > 120000) { S.loadedAt = Date.now(); loadToday({ quiet: true }); flushQueue(); }
+});
 
 // ---------- sign-in (SMS code through Firebase) ----------
 let fb = null, signOut = () => { location.search = ''; };
@@ -755,7 +830,7 @@ async function startAuth() {
       if (!e.status && store.get('me')) { S.me = store.get('me'); S.today = store.get('today'); S.offline = true; }
       else { await fb.signOut(); return phoneStep('', errText(e)); }
     }
-    S.loadedAt = Date.now(); render(); loadToday(); flushQueue(); loadInvite();
+    S.loadedAt = Date.now(); render(); loadToday(); flushQueue(); loadInvite(); startPings();
   });
 }
 let verifier = null;
@@ -801,7 +876,7 @@ function codeStep(ph, conf, err = '') {
 if (DEMO && new URLSearchParams(location.search).has('signin')) {
   viewSignin('phone'); // preview of the sign-in page
 } else if (DEMO) {
-  api('/me').then((me) => { S.me = me; S.today = null; render(); loadToday(); loadInvite(); });
+  api('/me').then((me) => { S.me = me; S.today = null; render(); loadToday(); loadInvite(); startPings(); });
 } else {
   startAuth(); // the saved list is only shown once Firebase confirms who is signed in
 }

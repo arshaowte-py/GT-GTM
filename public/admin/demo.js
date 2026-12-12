@@ -22,7 +22,7 @@ export async function demoApi(path, body) {
   if (path === '/lab/runs') return { runs: [{ at: '2026-12-12T01:10', name: 'Google Maps (official API)', city: 'Pune', area: 'Baner', ok: true, found: 58, mobile: 51, new: 22, inr: 0 }, { at: '2026-12-11T22:40', name: 'Google Maps (official API)', city: 'Pune', area: '', ok: true, found: 94, mobile: 90, new: 14, inr: 0 }, { at: '2026-12-11T21:05', name: 'OpenStreetMap', city: 'Pune', area: '', ok: false, error: 'OpenStreetMap servers refused the query.' }] };
   if (path === '/lab/plan') { const west = ZONES.West; const pick = west.filter((_, i) => i % 4 !== 1).slice(0, 6); return { plan: { goal: 100, seg: 'clinic', city: 'Pune', zone: 'West', rate: 0.06, need: 1667, have: 612, gap: 1055, pick, requests: pick.length * 3, quoteNote: `Google Maps: about ${pick.length * 3} requests (≈${pick.length * 45} places)`, usdIfPaid: 0.63, warn: 'This area holds roughly 360 places in total, short of the 1,055 still needed. Widen the area or lift the conversion rates.' } }; }
   if (path === '/lab/run') return { results: [{ ok: true, found: 52 + Math.round(rnd() * 8), new: 18 + Math.round(rnd() * 20), mobile: 45 }] };
-  if (path === '/admin/reps') return { zones: { pune: ZONES }, reps: reps.map(([name, phone, localities, code]) => ({ name, phone, role: 'rep', active: true, code, zones: [], localities, targets: { visitsPerDay: 15, onboardPerWeek: 5 } })) };
+  if (path === '/admin/reps') return { zones: { pune: ZONES }, reps: reps.map(([name, phone, localities, code], i) => ({ id: 'r' + i, name, phone, role: 'rep', calendar: i === 0 ? { mon: ['Baner'], wed: ['Aundh', 'Pashan'], fri: ['Baner', 'Aundh'] } : {}, active: true, code, zones: [], localities, targets: { visitsPerDay: 15, onboardPerWeek: 5 } })) };
   if (path === '/admin/overview') return { week: '2026-12-07', leaderboard: reps.map(([name, phone, loc], i) => ({ name, phone, today: [6, 9, 3, 5][i], week: [41, 52, 18, 33][i], onboardedWeek: [3, 4, 1, 2][i], interestedWeek: [9, 11, 4, 6][i], flaggedWeek: [0, 1, 4, 0][i], targets: { visitsPerDay: 15, onboardPerWeek: 5 }, lastAt: new Date(now - (i + 1) * 9e5).toISOString(), lastArea: loc[0] })), live: [['Ravi Demo', 'Sample Clinic A', 'Kothrud', 'interested', false, 40], ['Asha Demo', 'Sample Physio B', 'Baner', 'met', false, 25], ['Meera Demo', 'Sample Rehab C', 'Wakad', 'not_met', true, 640]].map(([rep, name, area, outcome, flagged, distanceM], i) => ({ at: new Date(now - (i + 1) * 6e5).toISOString(), rep, name, area, outcome, flagged, distanceM })) };
   if (path === '/admin/invites') return { summary: { sent: 3, anyOpen: 2, play: 2, ios: 0, brochure: 1 }, invites: [['Asha Demo', 'Dr. Sample A', 'solo', 1, 0, 1], ['Ravi Demo', 'Sample Clinic B', 'clinic', 2, 0, 0], ['Asha Demo', 'Dr. Sample C', 'solo', 0, 0, 0]].map(([rep, name, audience, play, ios, brochure], i) => ({ at: new Date(now - (i + 1) * 36e5).toISOString(), rep, name, audience, clicks: { play, ios, brochure } })) };
   if (path.startsWith('/admin/plans')) return { day: 'demo', plans: [
@@ -40,7 +40,7 @@ export async function demoApi(path, body) {
   }
   if (path.startsWith('/admin/beat') && !body) {
     const q = new URLSearchParams(path.split('?')[1] || ''), day = q.get('day') || new Date(Date.now() + 198e5).toISOString().slice(0, 10);
-    const board = reps.map(([name, phone, localities], i) => ({ id: 'r' + i, name, localities, target: 15, plan: i === 1 ? { planned: 14, visited: 5, skipped: 1, open: 8, assigned: true } : null }));
+    const board = reps.map(([name, phone, localities], i) => ({ id: 'r' + i, name, localities, calendar: { from: 'calendar', areas: localities.slice(0, 2) }, target: 15, plan: i === 1 ? { planned: 14, visited: 5, skipped: 1, open: 8, assigned: true } : null }));
     const rep = board.find((r) => r.id === q.get('rep'));
     if (!rep) return { day, reps: board };
     const areas = q.get('areas') ? q.get('areas').split(',') : rep.localities;
@@ -48,6 +48,16 @@ export async function demoApi(path, body) {
     return { day, reps: board, rep, areas, pool, suggest: pool.slice(0, 12).map((s) => s.stopId), plan: null };
   }
   if (path === '/admin/beat') return { ok: true, plan: { planned: body.stopIds.length, visited: 0, skipped: 0, open: body.stopIds.length, assigned: true }, km: 6.2 };
+  if (path === '/admin/autoplan') return { enabled: !!body?.enabled, lastRun: null };
+  if (path === '/admin/beat/auto') return { day: body.day, assigned: 3, results: reps.map(([name], i) => ({ name, status: i === 1 ? 'already_assigned' : 'assigned', planned: i === 1 ? undefined : 18 })) };
+  if (path.startsWith('/admin/funnel')) {
+    const byDay = Array.from({ length: 14 }, (_, i) => { const sent = Math.round(3 + rnd() * 9), opened = Math.round(sent * (0.4 + rnd() * 0.4)); return { day: new Date(now + 198e5 - (13 - i) * 864e5).toISOString().slice(0, 10), sent, opened, brochure: Math.round(opened * 0.6), store: Math.round(opened * 0.5) }; });
+    const t = byDay.reduce((a, d) => ({ sent: a.sent + d.sent, opened: a.opened + d.opened, brochure: a.brochure + d.brochure, store: a.store + d.store }), { sent: 0, opened: 0, brochure: 0, store: 0 });
+    const rate = (x) => Math.round(100 * x / t.sent);
+    return { from: byDay[0].day, to: byDay[13].day, installsLoaded: false, totals: { ...t, fromVisit: Math.round(t.sent * 0.7), installs: 0, signups: 0, openRate: rate(t.opened), storeRate: rate(t.store), medianHoursToOpen: 1.4 }, byDay,
+      byRep: reps.map(([name], i) => { const sent = [38, 44, 12, 21][i], opened = Math.round(sent * [0.6, 0.55, 0.3, 0.5][i]); return { name, sent, fromVisit: Math.round(sent * 0.8), opened, brochure: Math.round(opened * 0.6), store: Math.round(opened * 0.5), installs: 0, signups: 0, openRate: Math.round(100 * opened / sent), storeRate: Math.round(50 * opened / sent), medianHoursToOpen: [0.8, 1.6, 6.2, 2.1][i] }; }) };
+  }
+  if (path === '/admin/installs') return { saved: body.rows.length, bad: [], unknownCodes: [] };
   if (path === '/admin/codes') return { set: body.codes.length, unknownPhone: [], invalidCode: [], duplicate: [] };
   return { ok: true };
 }

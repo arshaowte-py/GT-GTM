@@ -103,9 +103,25 @@ export function makeStore() {
 
     async createInvite(inv) { await db().collection(COL.gtSends).doc(inv.id).set({ ...inv, created_at: FieldValue.serverTimestamp() }); },
     async getInvite(id) { const s = await db().collection(COL.gtSends).doc(id).get(); return s.exists ? s.data() : null; },
+    // Count the tap, and keep when this link was first and last opened.
     async logInviteClick(id, kind) {
-      await db().collection(COL.gtSends).doc(id).set({ clicks: { [kind]: FieldValue.increment(1) }, first: {}, last_click_at: FieldValue.serverTimestamp() }, { merge: true });
+      const ref = db().collection(COL.gtSends).doc(id), at = new Date().toISOString();
+      await db().runTransaction(async (t) => {
+        const d = (await t.get(ref)).data() || {};
+        t.set(ref, { clicks: { [kind]: FieldValue.increment(1) }, last: { [kind]: at }, ...(d.first?.[kind] ? {} : { first: { [kind]: at } }), last_click_at: FieldValue.serverTimestamp() }, { merge: true });
+      });
     },
+    async invitesSince(day) { const s = await db().collection(COL.gtSends).where('day', '>=', day).get(); return s.docs.map((d) => d.data()); },
+    async saveInstalls(rows) {
+      for (let i = 0; i < rows.length; i += 400) {
+        const b = db().batch();
+        for (const r of rows.slice(i, i + 400)) b.set(db().collection(COL.gtInstalls).doc(`${r.code}_${r.day}`), { ...r, updated_at: FieldValue.serverTimestamp() });
+        await b.commit();
+      }
+    },
+    async installsSince(day) { const s = await db().collection(COL.gtInstalls).where('day', '>=', day).get(); return s.docs.map((d) => d.data()); },
+    async setting(name) { const s = await db().collection(COL.gtSettings).doc(name).get(); return s.exists ? s.data() : null; },
+    async saveSetting(name, data) { await db().collection(COL.gtSettings).doc(name).set(data, { merge: true }); },
     async invitesByRep(repId) { const s = await db().collection(COL.gtSends).where('repId', '==', repId).get(); return s.docs.map((d) => d.data()); },
     async invitesAll() { const s = await db().collection(COL.gtSends).orderBy('at', 'desc').limit(500).get(); return s.docs.map((d) => d.data()); },
 

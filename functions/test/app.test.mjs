@@ -34,6 +34,13 @@ const store = {
   invitesByRep: async (r) => Object.values(sends).filter((i) => i.repId === r), invitesAll: async () => Object.values(sends),
   labEnv: () => ({ DASH_KV: { get: async () => null, put: async () => {}, delete: async () => {} } }),
 };
+const settings = {}, installRows = {};
+Object.assign(store, {
+  setting: async (n) => settings[n] || null, saveSetting: async (n, d) => { settings[n] = { ...(settings[n] || {}), ...d }; },
+  invitesSince: async (d) => Object.values(sends).filter((i) => i.day >= d),
+  saveInstalls: async (rows) => { for (const r of rows) installRows[`${r.code}_${r.day}`] = r; }, installsSince: async (d) => Object.values(installRows).filter((r) => r.day >= d),
+  logInviteClick: async (id, k) => { const i = sends[id]; i.clicks[k] = (i.clicks[k] || 0) + 1; i.first = i.first || {}; i.first[k] = i.first[k] || '2026-12-12T07:30:00.000Z'; },
+});
 const requireUser = (req, res, next) => { const u = users[req.get('x-test-user')]; if (!u) return res.status(401).json({ error: 'sign_in_required' }); req.user = u; next(); };
 
 let server, base;
@@ -187,4 +194,56 @@ test('invites: named message with Android, iPhone and brochure links; every tap 
   assert.equal((await call(REP, '/admin/invites')).status, 403);
   const all = await call(ADMIN, '/admin/invites');
   assert.deepEqual([all.body.summary.sent, all.body.summary.anyOpen, all.body.summary.brochure], [1, 1, 1]); assert.ok(!JSON.stringify(all.body).includes('9811111111'));
+});
+
+test('weekly calendar: an admin sets it, unknown localities are dropped; the beat board and rep app show today\'s', async () => {
+  const r = await call(ADMIN, '/admin/reps', { id: REP2, calendar: { mon: ['Kothrud', 'Mars'], sat: ['Kothrud'], xyz: ['Baner'] } });
+  assert.equal(r.status, 200); assert.deepEqual(users[REP2].calendar, { mon: ['Kothrud'], sat: ['Kothrud'] });
+  assert.equal((await call(REP2, '/admin/reps', { id: REP2, calendar: {} })).status, 403);
+  const list = await call(ADMIN, '/admin/reps');
+  assert.deepEqual(list.body.reps.find((x) => x.id === REP2).calendar, { mon: ['Kothrud'], sat: ['Kothrud'] });
+  const board = await call(ADMIN, '/admin/beat?day=2026-12-12');                     // a Saturday
+  assert.deepEqual(board.body.reps.find((x) => x.id === REP2).calendar, { areas: ['Kothrud'], from: 'calendar' });
+  assert.deepEqual((await call(ADMIN, '/admin/beat?day=2026-12-13')).body.reps.find((x) => x.id === REP2).calendar, { areas: [], from: 'off' });
+  assert.deepEqual((await call(REP2, '/rep/today')).body.calendar, { from: 'calendar', areas: ['Kothrud'] });
+});
+
+test('auto-plan: plans every rep without a plan from the calendar, leaves started and assigned reps alone', async () => {
+  assert.equal((await call(REP, '/admin/beat/auto', { day: '2026-12-12' })).status, 403);
+  assert.equal((await call(ADMIN, '/admin/beat/auto', { day: '2026-11-01' })).status, 400);
+  const r = await call(ADMIN, '/admin/beat/auto', { day: '2026-12-12' });
+  assert.equal(r.status, 200); assert.equal(r.body.assigned, 1);
+  const by = Object.fromEntries(r.body.results.map((x) => [x.repId, x.status]));
+  assert.deepEqual([by[REP], by[REP2], by[ADMIN]], ['started', 'assigned', undefined]);   // admins are never planned
+  const p = plans[`${REP2}_2026-12-12`];
+  assert.ok(p.auto && p.assignedBy.startsWith('Auto-plan')); assert.deepEqual(p.stops.map((s) => s.stopId), ['919822222222']);
+  assert.ok(!JSON.stringify(p).includes('+91982'));
+  assert.equal((await call(ADMIN, '/admin/beat/auto', { day: '2026-12-12' })).body.results.find((x) => x.repId === REP2).status, 'already_assigned');
+  assert.equal((await call(ADMIN, '/admin/beat/auto', { day: '2026-12-13' })).body.results.find((x) => x.repId === REP2).status, 'day_off');
+  assert.equal((await call(REP2, '/rep/start', { areas: ['Kothrud'] })).status, 409);   // the assigned plan stays
+  assert.deepEqual((await call(ADMIN, '/admin/autoplan')).body.enabled, false);
+  assert.equal((await call(ADMIN, '/admin/autoplan', { enabled: true })).body.enabled, true);
+  assert.equal(settings.autoplan.enabled, true);
+});
+
+test('invite funnel: invites sent from a visit are linked to it; installs by code complete the funnel', async () => {
+  const r = await call(REP, '/rep/invites', { name: 'Baner Physio', audience: 'clinic', stopId: '919811111111' });
+  assert.equal(r.status, 200);
+  const inv = sends[r.body.id];
+  assert.deepEqual([inv.stopId, inv.contactId, inv.area, !!inv.visitId], ['919811111111', '919811111111', 'Baner', true]);
+  const other = await call(REP, '/rep/invites', { name: 'X', stopId: '919822222222' });   // not this rep's clinic: sent, not linked
+  assert.equal(other.status, 200); assert.equal(sends[other.body.id].stopId, undefined);
+  await fetch(`${root}/b/${r.body.id}`, { redirect: 'manual' });
+  assert.equal(sends[r.body.id].first.brochure, '2026-12-12T07:30:00.000Z');
+  const bad = await call(ADMIN, '/admin/installs', { rows: [{ code: 'nope code', day: '2026-12-12', installs: 1 }] });
+  assert.equal(bad.status, 400);
+  const ins = await call(ADMIN, '/admin/installs', { rows: [{ code: 'FC-Asha01', day: '2026-12-12', installs: 3, signups: 1 }, { code: 'FC-Asha01', day: '12/12/2026', installs: 1 }, { code: 'FC-Nobody', day: '2026-12-11', installs: 1, signups: 0 }] });
+  assert.deepEqual([ins.body.saved, ins.body.bad, ins.body.unknownCodes], [2, [2], ['FC-Nobody']]);
+  assert.equal((await call(REP, '/admin/funnel')).status, 403);
+  const f = (await call(ADMIN, '/admin/funnel')).body;
+  assert.deepEqual([f.from, f.to, f.installsLoaded], ['2026-11-29', '2026-12-12', true]);
+  assert.deepEqual([f.totals.sent, f.totals.fromVisit, f.totals.brochure, f.totals.installs, f.totals.signups], [3, 1, 2, 4, 1]);
+  const asha = f.byRep.find((x) => x.name === 'Asha');
+  assert.deepEqual([asha.sent, asha.installs, asha.repId], [3, 3, undefined]);
+  assert.ok(!/91\d{10}/.test(JSON.stringify(f)));
 });

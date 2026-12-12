@@ -34,6 +34,7 @@ function pickUser(u) {
     zones: Array.isArray(u.zones) ? u.zones : [],
     localities: Array.isArray(u.localities) ? u.localities : [],
     targets: u.targets || {},
+    calendar: u.calendar && typeof u.calendar === 'object' ? u.calendar : {},
   };
 }
 

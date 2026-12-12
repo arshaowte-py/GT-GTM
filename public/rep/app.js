@@ -1,5 +1,5 @@
-// Frido Care Field: rep app. No framework and no build step: one module, four tabs, bottom sheets for the day plan,
-// the visit report (photo proof + status + summary) and skipping a clinic.
+// Frido Care Field: rep app. No framework and no build step: one module, four tabs, a full-screen 3-step visit report
+// (photo proof, status, note), and bottom sheets for changing area, skipping a clinic and inviting a doctor.
 // Add ?demo=1 to the address to try it with made-up clinics and no sign-in.
 
 const DEMO = new URLSearchParams(location.search).has('demo');
@@ -30,6 +30,10 @@ const I = {
   cam: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.500" r="3.500"/></svg>',
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.500" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   star: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3l2.700 5.600 6.100.900-4.400 4.300 1 6.100L12 17l-5.400 2.900 1-6.100L3.200 9.500l6.100-.900z"/></svg>',
+  user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>',
+  clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  minus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg>',
+  note: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>',
 };
 
 // ---------- pitch content: edit here. Draft wording, to be replaced with the approved brochure text. ----------
@@ -156,98 +160,112 @@ function greeting() {
   const h = new Date().getHours();
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 }
+// First name for the greeting, skipping titles: "Dr. Asha Rao" -> "Asha".
+const TITLES = /^(dr|mr|mrs|ms|miss|shri|smt|sri|kum)\.?$/i;
+function firstName(name) { return String(name || '').trim().split(/\s+/).find((w) => w && !TITLES.test(w)) || 'there'; }
+const streakChip = (g) => `<div class="streak ${g.streak ? '' : 'cold'}" title="Days in a row you hit your visit target">${I.flame}<span class="num">${g.streak} day${g.streak === 1 ? '' : 's'}</span></div>`;
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 function viewToday() {
   const t = S.today, me = S.me || {};
-  if (S.fatal) return `<div class="bar-top"><h1>Can't open your day</h1></div><main><p class="lead">${esc(S.fatal)}</p></main>`;
-  if (!t) return `<div class="head"><div class="sk" style="height:34px;width:60%"></div><div class="sk" style="height:84px;margin-top:16px"></div></div><main><div class="sk" style="height:170px;margin-top:10px"></div><div class="sk" style="height:64px;margin-top:14px"></div><div class="sk" style="height:64px;margin-top:10px"></div></main>`;
+  if (S.fatal) return `<div class="title"><h1>Can't open your day</h1></div><main><p class="lead">${esc(S.fatal)}</p></main>`;
+  if (!t) return `<div class="head"><div class="sk" style="height:56px;width:60%"></div><div class="sk" style="height:84px;margin-top:18px"></div></div><main><div class="sk" style="height:220px;margin-top:24px"></div><div class="sk" style="height:128px;margin-top:14px"></div></main>`;
   const g = t.game, m = g.mission, pct = Math.min(100, Math.round(100 * m.done / m.target));
-  const next = t.stops[0], rest = t.stops.slice(1), q = queue();
+  const q = queue(), name = esc(firstName(me.name));
+  const notes = `${S.offline ? `<div class="note-line">${I.warn}<span>No internet. Showing your last saved list.</span><button data-act="refresh">Retry</button></div>` : ''}
+    ${q.length ? `<div class="note-line">${I.load}<span>${plural(q.length, 'visit')} saved on this phone, waiting for internet.</span></div>` : ''}`;
+  // Before the day starts: only the area picker and one button.
+  if (!t.plan && !S.pick) S.pick = defaultPick(t);
+  if (!t.plan) return `
+  <header class="head short">
+    <div class="head-row"><div><div class="hello">Hi, ${name}</div><h1>Plan your day</h1></div>${streakChip(g)}</div>
+  </header>
+  <main>${notes}
+    <div class="label">Pick up to 4 areas<b id="pickn">${S.pick.size} picked</b></div>
+    ${areaPicker(t)}
+    ${doneLists(t)}
+  </main>
+  ${t.suggest?.length ? `<div class="dock"><button class="btn primary wide" data-act="start" ${S.pick.size ? '' : 'disabled'}>Start my day<span id="picksum">${pickSum(t)}</span></button></div>` : ''}`;
   const left = Math.max(0, m.target - m.done);
+  const next = t.stops[0], rest = t.stops.slice(1);
   return `
   <header class="head">
-    <div class="head-row">
-      <div><div class="hello">Hi, ${esc((me.name || 'there').split(' ')[0])}</div><h1>${greeting()}!</h1></div>
-      <div class="streak ${g.streak ? '' : 'cold'}" title="Days in a row you hit your visit target">${I.flame}<span class="num">${g.streak} day${g.streak === 1 ? '' : 's'}</span></div>
+    <div class="head-row"><div><div class="hello">Hi, ${name}</div><h1>${greeting()}</h1></div>${streakChip(g)}</div>
+    <div class="stats">
+      <div class="stat"><b class="num">${m.done}<small>/${m.target}</small></b><span>Visits today</span></div>
+      <div class="stat"><b class="num">${t.week.onboarded}<small>/${t.targets.onboardPerWeek}</small></b><span>Partners this week</span></div>
+      <div class="stat"><b class="num">${g.points.today}</b><span>Points today</span></div>
     </div>
-    <div class="tiles">
-      <div class="tile"><b class="num">${m.done}<small>/${m.target}</small></b><span>Visits</span></div>
-      <div class="tile"><b class="num">${t.week.onboarded}<small>/${t.targets.onboardPerWeek}</small></b><span>Partners</span></div>
-      <div class="tile"><b class="num">${g.points.today}</b><span>Points</span></div>
-    </div>
-    <div class="mission">
-      <div class="bar ${m.complete ? 'done' : ''}" role="progressbar" aria-valuemin="0" aria-valuemax="${m.target}" aria-valuenow="${m.done}"><i style="width:${pct}%"></i></div>
-      <div class="mission-top">${m.complete ? 'Target done. Extra visits still earn points.' : `${left} more visit${left === 1 ? '' : 's'} to earn +${m.bonus}`}</div>
+    <div class="target">
+      <div class="bar ${m.complete ? 'done' : ''}" role="progressbar" aria-label="Visits today" aria-valuemin="0" aria-valuemax="${m.target}" aria-valuenow="${m.done}"><i style="width:${pct}%"></i></div>
+      <p>${m.complete ? 'Target done. Extra visits still earn points.' : `${plural(left, 'more visit')} to earn +${m.bonus}`}</p>
     </div>
   </header>
-  <main class="body">
-    ${S.offline ? `<div class="note-line">${I.warn}<span>No internet. Showing your last saved list.</span><button data-act="refresh">Retry</button></div>` : ''}
-    ${q.length ? `<div class="note-line">${I.load}<span>${q.length} visit${q.length > 1 ? 's' : ''} saved on this phone, waiting for internet.</span></div>` : ''}
-    <div class="label">Quick actions</div>
-    <div class="quick-tiles">
-      <button class="qt blue" ${next ? `data-act="checkin" data-stop="${esc(next.stopId)}"` : 'disabled'}><i>${I.cam}</i><b>Report visit</b><span>${next ? 'Photo, status, summary' : t.plan ? 'No clinics left' : 'Start your day first'}</span></button>
-      <button class="qt" data-act="invite"><i>${I.wa}</i><b>Invite a doctor</b><span>Share the app</span></button>
-    </div>
-    ${t.plan ? planBody(t, next, rest) : startBody(t)}
-    ${t.done.length ? `<div class="label">Done today</div><div class="rows">${t.done.map((d) => `
-      <div class="rowcard done ${d.flagged ? 'flag' : ''}"><span class="n">${d.flagged ? I.warn : I.check}</span>
-        <span class="tx"><span class="t">${esc(d.name || 'Clinic')}</span><span class="s">${esc(OUT_LABEL[d.outcome] || d.outcome)}${d.flagged ? '  •  Location to be checked' : ''}</span></span>
-        <span class="pts num">+${d.points ?? 0}</span></div>`).join('')}</div>` : ''}
-    ${t.skipped?.length ? `<div class="label">Skipped</div><div class="rows">${t.skipped.map((d) => `
-      <div class="rowcard done skip"><span class="n">${I.x}</span>
-        <span class="tx"><span class="t">${esc(d.name || 'Clinic')}</span><span class="s">${esc(skipList().find((r) => r.id === d.reason)?.label || '')}</span></span><span></span></div>`).join('')}</div>` : ''}
+  <main>${notes}
+    ${planBody(t, next, rest)}
+    <div class="label">Share the app</div>
+    <div class="list"><button class="row invite" data-act="invite"><span class="n">${I.wa}</span><span class="tx"><span class="t">Invite a doctor</span><span class="s">Send the app and your code on WhatsApp</span></span><span class="go">${I.chev}</span></button></div>
+    ${doneLists(t)}
   </main>`;
+}
+function doneLists(t) {
+  return `${t.done.length ? `<div class="label">Done today<b>${t.done.length}</b></div><div class="list">${t.done.map((d) => `
+      <div class="row done ${d.flagged ? 'flag' : ''}"><span class="n">${d.flagged ? I.warn : I.check}</span>
+        <span class="tx"><span class="t">${esc(d.name || 'Clinic')}</span><span class="s">${esc(OUT_LABEL[d.outcome] || d.outcome)}${d.flagged ? '  ·  Location to be checked' : ''}</span></span>
+        <span class="pts num">+${d.points ?? 0}</span></div>`).join('')}</div>` : ''}
+    ${t.skipped?.length ? `<div class="label">Skipped<b>${t.skipped.length}</b></div><div class="list">${t.skipped.map((d) => `
+      <div class="row skip"><span class="n">${I.minus}</span>
+        <span class="tx"><span class="t">${esc(d.name || 'Clinic')}</span><span class="s">${esc(skipList().find((r) => r.id === d.reason)?.label || '')}</span></span></div>`).join('')}</div>` : ''}`;
 }
 
 // ---------- the day plan ----------
 // Default pick: the best-suggested localities until they hold a full day (target plus spares), at most 2.
 function defaultPick(t) {
+  // The weekly beat calendar comes first: the localities the manager set for this weekday.
+  const cal = (t.calendar?.areas || []).filter((a) => (t.suggest || []).some((x) => x.area === a));
+  if (cal.length) return new Set(cal);
   const need = (t.targets?.visitsPerDay || 15) + 3, pick = [];
   let n = 0;
   for (const a of t.suggest || []) { if (!a.open || pick.length >= 2 || n >= need) break; pick.push(a.area); n += a.open; }
   return new Set(pick);
 }
+// "  ·  14 clinics" on the start button: open clinics in the picked areas, capped at a full day.
+function pickSum(t) {
+  const n = (t.suggest || []).filter((a) => S.pick?.has(a.area)).reduce((x, a) => x + a.open, 0);
+  return S.pick?.size && n ? `  ·  ${plural(Math.min(n, (t.targets?.visitsPerDay || 15) + 3), 'clinic')}` : '';
+}
 function areaPicker(t) {
   if (!S.pick) S.pick = t.plan ? new Set(t.plan.areas) : defaultPick(t);
   const rows = t.suggest || [];
-  if (!rows.length) return `<p class="hint">No areas are set for you yet. Ask your manager to add your localities.</p>`;
-  const n = rows.filter((a) => S.pick.has(a.area)).reduce((x, a) => x + a.open, 0);
+  if (!rows.length) return `<div class="empty"><h2>No areas yet</h2><p>Ask your manager to add your localities.</p></div>`;
   return `<div class="areas">${rows.map((a) => `<button class="area" data-area="${esc(a.area)}" aria-pressed="${S.pick.has(a.area)}">
-      <i class="box">${I.check}</i><span><b>${esc(a.area)}</b><small>${a.open ? `${a.open} clinic${a.open === 1 ? '' : 's'}` : 'All covered'}${a.due ? `  •  ${a.due} revisit${a.due === 1 ? '' : 's'} due` : ''}${a.km != null ? `  •  ${a.km} km` : ''}</small></span></button>`).join('')}</div>
-    <div class="pick-sum" id="picksum">${S.pick.size ? `${S.pick.size} area${S.pick.size === 1 ? '' : 's'}, about ${Math.min(n, (t.targets?.visitsPerDay || 15) + 3)} clinics` : 'Pick up to 4 areas'}</div>`;
-}
-function startBody(t) {
-  return `<div class="label">Plan your day</div>
-    <section class="next start">
-      <h2>Where are you working today?</h2>
-      <p class="where">Best areas first: revisits due, open clinics, and how far they are from you.</p>
-      ${areaPicker(t)}
-      <button class="btn dark wide" style="margin-top:14px" data-act="start" ${S.pick?.size ? '' : 'disabled'}>Start my day</button>
-    </section>`;
+      <span><b>${esc(a.area)}</b><small>${a.open ? plural(a.open, 'clinic') : 'All covered'}${a.due ? `  ·  ${plural(a.due, 'revisit')}` : ''}${a.km != null ? `  ·  ${a.km} km` : ''}</small></span><i class="box">${I.check}</i></button>`).join('')}</div>`;
 }
 function planBody(t, next, rest) {
   const p = t.plan;
-  const head = `<div class="planline"><span>${I.pin}<b>${esc(p.areas.join(', '))}</b><small>${p.visited} of ${p.planned} visited${p.skipped ? `, ${p.skipped} skipped` : ''}</small></span><button data-act="changearea">Change</button></div>`;
+  const head = `<div class="planline">${I.pin}<span><b>${esc(p.areas.join(', '))}</b><small>${p.visited} of ${p.planned} visited${p.skipped ? `  ·  ${p.skipped} skipped` : ''}</small></span><button data-act="changearea">Change</button></div>`;
   if (!next) return `${head}
-    <section class="rowcard empty"><h2>${p.planned ? 'List finished' : 'No clinics left in these areas'}</h2><p>${p.planned ? 'Good work. Add clinics near you, or pick another area.' : 'Pick another area, or add clinics near where you are.'}</p>
-      <div class="two"><button class="btn primary" data-act="more">${I.plus}Add nearby</button><button class="btn light" data-act="changearea">Change area</button></div></section>`;
+    <div class="empty" style="margin-top:16px"><h2>${p.planned ? 'List finished' : 'No clinics left here'}</h2><p>${p.planned ? 'Good work. Add clinics near you, or pick another area.' : 'Pick another area, or add clinics near you.'}</p>
+      <div class="two"><button class="btn primary" data-act="more">${I.plus}Add nearby</button><button class="btn light" data-act="changearea">Change area</button></div></div>`;
+  const far = metres(S.pos, next);
+  const meta = [next.area, far != null ? farText(far).replace(' away', '') : '', next.revisitDue ? 'Revisit due' : next.lastVisit ? `Last: ${OUT_LABEL[next.lastVisit.outcome] || ''}` : 'First visit'].filter(Boolean).join('  ·  ');
   return `${head}
-    <div class="label">Next stop</div>
+    <div class="label">Next clinic</div>
     <section class="next">
-      <div class="tags">${next.revisitDue ? '<span class="tag">Revisit due</span>' : next.lastVisit ? `<span class="tag">Last: ${esc(OUT_LABEL[next.lastVisit.outcome] || '')}</span>` : '<span class="tag">First visit</span>'}${next.added ? '<span class="tag">Added</span>' : ''}${metres(S.pos, next) != null ? `<span class="tag">${esc(farText(metres(S.pos, next)))}</span>` : ''}</div>
+      <div class="chips"><span class="chip num">1 of ${t.stops.length}</span>${next.added ? '<span class="chip soft">Added</span>' : ''}</div>
       <h2>${esc(next.name)}</h2>
-      <div class="where">${esc(next.address || next.area || '')}</div>
+      <div class="where">${I.pin}<span>${esc(meta)}</span></div>
       <div class="next-actions">
-        ${next.directions ? `<a class="sqbtn" href="${esc(next.directions)}" target="_blank" rel="noopener" aria-label="Directions to ${esc(next.name)}">${I.nav}</a>` : `<span class="sqbtn off">${I.nav}</span>`}
-        ${next.phones?.[0] ? `<a class="sqbtn" href="tel:${esc(next.phones[0])}" aria-label="Call ${esc(next.name)}">${I.phone}</a>` : `<span class="sqbtn off">${I.phone}</span>`}
-        <button class="btn primary" data-act="checkin" data-stop="${esc(next.stopId)}">${I.cam}Report visit</button>
+        ${next.directions ? `<a class="sqbtn" href="${esc(next.directions)}" target="_blank" rel="noopener" aria-label="Directions to ${esc(next.name)}">${I.nav}</a>` : `<span class="sqbtn off" aria-hidden="true">${I.nav}</span>`}
+        ${next.phones?.[0] ? `<a class="sqbtn" href="tel:${esc(next.phones[0])}" aria-label="Call ${esc(next.name)}">${I.phone}</a>` : `<span class="sqbtn off" aria-hidden="true">${I.phone}</span>`}
+        <button class="btn primary" data-act="checkin" data-stop="${esc(next.stopId)}">${I.cam}Check in</button>
       </div>
-      <button class="linkbtn" data-act="skip" data-stop="${esc(next.stopId)}">Can't visit? Skip this clinic</button>
+      <button class="linkbtn" data-act="skip" data-stop="${esc(next.stopId)}">Can't visit? Skip</button>
     </section>
-    ${rest.length ? `<div class="label">Today's route  •  ${rest.length} more</div><div class="rows">${rest.map((s) => `
-      <button class="rowcard" data-act="checkin" data-stop="${esc(s.stopId)}">
+    ${rest.length ? `<div class="label">Up next<b>${rest.length} more</b></div><div class="list">${rest.map((s) => `
+      <button class="row" data-act="checkin" data-stop="${esc(s.stopId)}">
         <span class="n num">${s.seq}</span>
-        <span class="tx"><span class="t">${esc(s.name)}</span><span class="s">${esc([s.area, s.revisitDue ? 'Revisit due' : '', s.added ? 'Added' : ''].filter(Boolean).join('  •  '))}</span></span>
+        <span class="tx"><span class="t">${esc(s.name)}</span><span class="s">${esc([s.area, farText(metres(S.pos, s)).replace(' away', ''), s.revisitDue ? 'Revisit due' : '', s.added ? 'Added' : ''].filter(Boolean).join('  ·  '))}</span></span>
         <span class="go">${I.chev}</span></button>`).join('')}</div>` : ''}
     <button class="btn light wide" style="margin-top:12px" data-act="more">${I.plus}Add clinics near me</button>`;
 }
@@ -264,10 +282,9 @@ function openAreas() {
   S.pick = new Set(S.today.plan.areas); sheetMode = 'areas';
   $('#sheet-root').innerHTML = `<div class="scrim" data-act="close"></div>
   <section class="sheet" role="dialog" aria-modal="true" aria-label="Change area">
-    <div class="sheet-top"><h2>Change area</h2><button class="x" data-act="close" aria-label="Close">${I.x}</button></div>
-    <p class="hint">Clinics you visited or skipped stay done. The rest of your list is rebuilt from where you are.</p>
+    <div class="sheet-top"><div><h2>Change area</h2><p>Visited and skipped clinics stay done.</p></div><button class="x" data-act="close" aria-label="Close">${I.x}</button></div>
     ${areaPicker(S.today)}
-    <button class="btn dark wide" style="margin-top:16px" data-act="restart">Update my list</button>
+    <button class="btn dark wide" data-act="restart">Update my list<span id="picksum">${pickSum(S.today)}</span></button>
   </section>`;
   requestAnimationFrame(() => $('#sheet-root').classList.add('open'));
 }
@@ -286,10 +303,8 @@ function openSkip(stopId) {
   closeSheetNow(); sheetMode = 'skip'; skip = { stop, reason: null, saving: false };
   $('#sheet-root').innerHTML = `<div class="scrim" data-act="close"></div>
   <section class="sheet" role="dialog" aria-modal="true" aria-label="Skip ${esc(stop.name)}">
-    <div class="sheet-top"><h2>Skip this clinic</h2><button class="x" data-act="close" aria-label="Close">${I.x}</button></div>
-    <div class="item"><i>${I.pin}</i><div><b>${esc(stop.name)}</b><span>${esc(stop.address || stop.area || '')}</span></div></div>
-    <div class="q">Why?</div>
-    <div class="outcomes">${skipList().map((r) => `<button data-skipr="${esc(r.id)}" aria-pressed="false"><i class="radio"></i><span><b>${esc(r.label)}</b></span></button>`).join('')}</div>
+    <div class="sheet-top"><div><h2>Skip this clinic?</h2><p>${esc(stop.name)}</p></div><button class="x" data-act="close" aria-label="Close">${I.x}</button></div>
+    <div class="opts" role="group" aria-label="Why">${skipList().map((r) => `<button class="opt" data-skipr="${esc(r.id)}" aria-pressed="false"><i class="radio"></i><span>${esc(r.label)}</span></button>`).join('')}</div>
     <label class="field" id="skipnote" hidden><span>A few words</span><div class="input"><input id="sknote" maxlength="200" placeholder="What happened"></div></label>
     <div class="err" id="err"></div>
     <button class="btn dark wide save" data-act="saveskip" disabled>Skip clinic</button>
@@ -314,19 +329,22 @@ function viewRanks() {
   const g = S.today?.game, r = S.ranks;
   const lv = g?.level;
   const lvPct = lv?.next ? Math.max(4, Math.min(100, Math.round(100 * lv.points / lv.next.at))) : 100;
+  const badgeIc = { first_onboard: I.star, hat_trick: I.trophy, perfect_day: I.check, explorer: I.map, streak_5: I.flame, closer: I.user };
   return `
-  <div class="bar-top"><h1>Ranks</h1></div>
-  <main class="body">
-    ${lv ? `<section class="level"><div class="lv">${esc(lv.name)}</div><div class="sub num">${lv.points} points${lv.next ? `, ${lv.next.left} to ${esc(lv.next.name)}` : ''}</div><div class="bar"><i style="width:${lvPct}%"></i></div></section>` : ''}
-    <div class="label">This week, Pune team</div>
-    ${r ? `<ol class="board">${r.board.map((x) => `<li class="${x.me ? 'me' : ''}"><span class="rk num">${x.rank}</span><span class="nm">${esc(x.name || 'Rep')}${x.me ? ' (you)' : ''}<small>${esc(x.level)}${x.streak ? `  •  ${x.streak}-day streak` : ''}</small></span><span class="pt num">${x.points}</span></li>`).join('')}</ol>` : '<div class="sk" style="height:180px"></div>'}
-    ${g ? `<div class="label">Badges  •  ${g.badges.filter((b) => b.earned).length} of ${g.badges.length}</div>
-    <div class="badges">${g.badges.map((b) => `<div class="badge ${b.earned ? 'earned' : ''}"><i>${I.star}</i><div><b>${esc(b.label)}</b><small>${esc(b.hint)}</small></div></div>`).join('')}</div>` : ''}
+  <div class="title yellow"><h1>Ranks</h1></div>
+  <main>
+    ${lv ? `<section class="level"><div class="r"><div><small>Your level</small><div class="lv">${esc(lv.name)}</div></div><span class="badge-ic">${I.trophy}</span></div>
+      <div class="bar"><i style="width:${lvPct}%"></i></div><div class="sub num">${lv.points} points${lv.next ? `  ·  ${lv.next.left} to ${esc(lv.next.name)}` : ''}</div></section>` : ''}
+    <div class="label">This week  ·  Pune team</div>
+    ${r ? `<ol class="board">${r.board.map((x) => `<li class="${x.me ? 'me' : ''}"><span class="rk num">${x.rank}</span><span class="nm">${esc(x.name || 'Rep')}${x.me ? ' (you)' : ''}<small>${esc(x.level)}${x.streak ? `  ·  ${x.streak}-day streak` : ''}</small></span><span class="pt num">${x.points}</span></li>`).join('')}</ol>` : '<div class="sk" style="height:320px"></div>'}
+    ${g ? `<div class="label">Badges<b>${g.badges.filter((b) => b.earned).length} of ${g.badges.length}</b></div>
+    <div class="badges">${g.badges.map((b) => `<div class="badge ${b.earned ? 'earned' : ''}" title="${esc(b.hint)}"><i>${badgeIc[b.id] || I.star}</i><b>${esc(b.label)}</b><small>${esc(b.hint)}</small></div>`).join('')}</div>` : ''}
     <div class="label">How points work</div>
     <section class="card rules">
       <div><span>Visit with photo at the clinic</span><b>10</b></div>
       <div><span>Met the physio</span><b>+5</b></div>
       <div><span>Physio is interested</span><b>+15</b></div>
+      <div><span>Come back later</span><b>+5</b></div>
       <div><span>Partner onboarded</span><b>+60</b></div>
       <div><span>A useful note</span><b>+2</b></div>
       <div><span>Daily target finished</span><b>+25</b></div>
@@ -336,43 +354,42 @@ function viewRanks() {
 }
 
 function viewPitch() {
+  const ic = [I.note, I.user, I.star, I.check, I.trophy];
   return `
-  <div class="bar-top"><h1>Pitch</h1></div>
-  <main class="body">
-    <img class="pitchimg" src="/rep/hero-physio.jpg" width="1080" height="1350" loading="lazy" alt="Onboard physios on the Frido Care App">
-    <section class="card"><p class="pitch-lead">${esc(PITCH.lead)}</p></section>
-    ${inviteCard()}
+  <div class="title"><h1>Pitch</h1></div>
+  <main>
+    <section class="pitch-hero" style="margin-top:16px"><p>${esc(PITCH.lead)}</p>${inviteCard()}</section>
     <div class="label">What the physio gets</div>
-    <ul class="points">${PITCH.points.map(([a, b]) => `<li><b>${esc(a)}</b><span>${esc(b)}</span></li>`).join('')}</ul>
-    <section class="card" style="margin-top:12px;background:var(--yellow-soft)"><b>${esc(PITCH.ask)}</b></section>
+    <div class="list points">${PITCH.points.map(([a, b], i) => `<div class="row"><span class="n">${ic[i % ic.length]}</span><span class="tx"><span class="t">${esc(a)}</span><span class="s">${esc(b)}</span></span></div>`).join('')}</div>
+    <div class="ask">${esc(PITCH.ask)}</div>
     <div class="label">When they say</div>
-    ${PITCH.faqs.map(([a, b]) => `<details><summary>${esc(a)}</summary><p>${esc(b)}</p></details>`).join('')}
-    <button class="btn light wide" style="margin-top:22px" data-act="signout">Sign out</button>
+    ${PITCH.faqs.map(([a, b]) => `<details><summary>${esc(a)}${I.chev}</summary><p>${esc(b)}</p></details>`).join('')}
+    <button class="btn light wide" style="margin-top:24px" data-act="signout">Sign out</button>
   </main>`;
 }
 
 // Invite: the rep's own app link and sign-up code, shared one doctor at a time on WhatsApp.
 function inviteCard() {
-  return `<button class="btn primary wide" style="margin-top:12px" data-act="invite">Invite a doctor</button>`;
+  return `<button class="btn dark wide" data-act="invite">${I.wa}Invite a doctor</button>`;
 }
-// Invite sheet, like "Refer a Product" in the Frido Care app: item card, onboarding code, doctor's mobile, Send on Whatsapp.
+// Invite sheet, like "Refer a Product" in the Frido Care app: item card, onboarding code, doctor's mobile, Send on WhatsApp.
 function openInvite(pre = {}) {
-  visit = null; const v = S.invite;
-  S.inv = { audience: pre.audience || S.inv?.audience || 'solo', name: pre.name || '', phone: pre.phone || '' };
+  visit = null; $('#sheet-root').classList.remove('flow-on'); const v = S.invite;
+  S.inv = { audience: pre.audience || S.inv?.audience || 'solo', name: pre.name || '', phone: pre.phone || '', stopId: pre.stopId || '' };
   const f = S.inv, sent = S.sent || [];
   const chip = (n, l) => n ? `<em class="on">${l}</em>` : '';
   const body = !v ? `<div class="sk" style="height:160px;margin-top:16px"></div>`
     : !v.code ? `<div class="item"><i>${I.warn}</i><div><b>Your onboarding code is not set yet</b><span>Ask your manager to add it.</span></div></div>`
-    : `<div class="codebox"><div><span>Your onboarding code</span><b class="num">${esc(v.code)}</b></div><button data-act="copycode">Copy</button></div>
+    : `<div class="codebox"><div><span>Your code</span><b class="num">${esc(v.code)}</b></div><button data-act="copycode">Copy</button></div>
       <div class="field"><span>Who is it for?</span><div class="segc" role="group"><button data-aud="solo" aria-pressed="${f.audience === 'solo'}">Individual physio</button><button data-aud="clinic" aria-pressed="${f.audience === 'clinic'}">Clinic</button></div></div>
       <label class="field"><span id="nmlabel">${f.audience === 'clinic' ? 'Clinic name' : "Doctor's name"}</span><div class="input"><input id="docname" maxlength="60" autocomplete="off" value="${esc(f.name)}" placeholder="${f.audience === 'clinic' ? 'Sunrise Physio Clinic' : 'Mehta'}"></div></label>
       <label class="field"><span>Mobile (optional)</span><div class="input pre"><em>+91</em><input id="docph" type="tel" inputmode="numeric" maxlength="10" placeholder="00000 00000" autocomplete="off" value="${esc(String(f.phone).replace(/\D/g, '').slice(-10))}"></div></label>
       <p class="hint">They get the Android link, the iPhone link, the <span id="brword">${f.audience === 'clinic' ? 'clinic' : 'physio'}</span> brochure and your code.</p>
-      <button class="btn wa wide save" data-act="sendwa">Send on Whatsapp</button>
+      <button class="btn wa wide save" data-act="sendwa">${I.wa}Send on WhatsApp</button>
       ${sent.length ? `<div class="label">Sent</div><div class="sent">${sent.slice(0, 8).map((x) => `<div><span><b>${esc(x.name || (x.audience === 'clinic' ? 'Clinic' : 'Doctor'))}</b><small>${esc(new Date(x.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }))}</small></span><span class="st">${chip(x.clicks.play + x.clicks.ios, 'App link opened')}${chip(x.clicks.brochure, 'Brochure opened')}${x.clicks.play + x.clicks.ios + x.clicks.brochure ? '' : '<em>Not opened yet</em>'}</span></div>`).join('')}</div>` : ''}`;
   $('#sheet-root').innerHTML = `<div class="scrim" data-act="close"></div>
   <section class="sheet" role="dialog" aria-modal="true" aria-label="Invite a doctor">
-    <div class="sheet-top"><h2>Invite a doctor</h2><button class="x" data-act="close" aria-label="Close">${I.x}</button></div>${body}</section>`;
+    <div class="sheet-top"><div><h2>Invite a doctor</h2><p>They get the app with your code</p></div><button class="x" data-act="close" aria-label="Close">${I.x}</button></div>${body}</section>`;
   requestAnimationFrame(() => $('#sheet-root').classList.add('open'));
   if (!v) loadInvite().then(() => { if ($('.sheet[aria-label="Invite a doctor"]')) openInvite(pre); });
   else if (v.code && !S.sentLoaded) { S.sentLoaded = true; api('/rep/invites').then((r) => { S.sent = r.invites; if ($('.sheet[aria-label="Invite a doctor"]') && !$('#docname')?.value) openInvite(pre); }).catch(() => {}); }
@@ -383,14 +400,17 @@ async function sendWa() {
   const btn = $('[data-act=sendwa]'); btn.disabled = true;
   const w = window.open('', '_blank'); // opened now, while the tap still counts, then pointed at WhatsApp
   try {
-    const r = await api('/rep/invites', { name, audience: S.inv.audience, phone: d || undefined });
+    const r = await api('/rep/invites', { name, audience: S.inv.audience, phone: d || undefined, ...(S.inv.stopId ? { stopId: S.inv.stopId } : {}) });
     if (w) w.location = r.whatsapp; else location.href = r.whatsapp;
     S.sentLoaded = false; closeSheet(); toast('Invite ready in WhatsApp');
   } catch (e) { if (w) w.close(); btn.disabled = false; toast(e.message === 'code_not_set' ? 'Your onboarding code is not set yet.' : errText(e)); }
 }
 async function loadInvite() { try { S.invite = await api('/rep/invite'); } catch { /* retried when the sheet opens */ } }
 
-function viewMap() { return '<div id="map" class="view"></div><div id="map-card"></div>'; }
+function viewMap() {
+  const n = S.today?.stops?.length || 0;
+  return `<div id="map" class="view"></div>${n ? `<div class="map-sum"><span>${I.map}${plural(n, 'stop')} left</span></div>` : ''}<div id="map-card"></div>`;
+}
 
 let leaflet = null, mapObj = null;
 async function mountMap() {
@@ -403,43 +423,50 @@ async function mountMap() {
     }).catch(() => null);
     leaflet = window.L;
   }
-  if (!leaflet || !$('#map')) { el.innerHTML = '<div class="empty"><h2>Map could not load</h2><p>Check your internet and open this tab again.</p></div>'; return; }
+  if (!leaflet || !$('#map')) { el.innerHTML = '<div class="map-empty"><div class="empty"><h2>Map could not load</h2><p>Check your internet and open this tab again.</p></div></div>'; return; }
   const L = leaflet;
   mapObj = L.map(el, { zoomControl: false, attributionControl: true });
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(mapObj);
+  // The site sends Referrer-Policy: same-origin, so OSM would get no Referer and block the tiles. Send the origin.
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap', referrerPolicy: 'strict-origin-when-cross-origin' }).addTo(mapObj);
   const pts = [];
   stops.forEach((s, i) => {
-    const icon = L.divIcon({ className: '', html: `<div class="map-pin ${i === 0 ? 'next' : ''}"><b>${s.seq}</b></div>`, iconSize: [34, 34], iconAnchor: [17, 34] });
-    L.marker([s.lat, s.lng], { icon }).addTo(mapObj).on('click', () => showMapCard(s));
+    const big = i === 0, sz = big ? 44 : 34;
+    const icon = L.divIcon({ className: '', html: `<div class="map-pin ${big ? 'next' : ''}"><b>${s.seq}</b></div>`, iconSize: [sz, sz], iconAnchor: [sz / 2, sz / 2] });
+    L.marker([s.lat, s.lng], { icon, zIndexOffset: big ? 1000 : 0 }).addTo(mapObj).on('click', () => showMapCard(s));
     pts.push([s.lat, s.lng]);
   });
-  if (pts.length > 1) L.polyline(pts, { color: '#131313', weight: 3, opacity: .55, dashArray: '2 8' }).addTo(mapObj);
-  if (S.pos) { L.circleMarker([S.pos.lat, S.pos.lng], { radius: 8, color: '#fff', weight: 3, fillColor: '#2F6BFF', fillOpacity: 1 }).addTo(mapObj); pts.push([S.pos.lat, S.pos.lng]); }
-  if (pts.length) mapObj.fitBounds(pts, { padding: [40, 120], maxZoom: 16 }); else mapObj.setView([18.5204, 73.8567], 12);
+  if (pts.length > 1) L.polyline(pts, { color: '#131313', weight: 3, opacity: .6, dashArray: '2 8' }).addTo(mapObj);
+  if (S.pos) {
+    L.circleMarker([S.pos.lat, S.pos.lng], { radius: 22, stroke: false, fillColor: '#307FE2', fillOpacity: .15 }).addTo(mapObj);
+    L.circleMarker([S.pos.lat, S.pos.lng], { radius: 8, color: '#fff', weight: 3, fillColor: '#307FE2', fillOpacity: 1 }).addTo(mapObj); pts.push([S.pos.lat, S.pos.lng]);
+  }
+  if (pts.length) mapObj.fitBounds(pts, { paddingTopLeft: [40, 80], paddingBottomRight: [40, 220], maxZoom: 16 }); else mapObj.setView([18.5204, 73.8567], 12);
   if (stops[0]) showMapCard(stops[0]);
+  else $('#map-card').innerHTML = `<div class="map-card"><div class="t">${S.today?.plan ? 'No clinics left on your list' : 'Start your day to see your route'}</div><div class="acts"><button class="btn dark" data-tab="today">Go to Today</button></div></div>`;
 }
 function showMapCard(s) {
   const el = $('#map-card'); if (!el) return;
-  el.innerHTML = `<div class="card map-card"><div><div class="t">${s.seq}. ${esc(s.name)}</div><div class="s">${esc([s.area, farText(metres(S.pos, s))].filter(Boolean).join(', '))}</div></div><button class="btn primary" data-act="checkin" data-stop="${esc(s.stopId)}">Report visit</button></div>`;
+  el.innerHTML = `<div class="map-card"><div class="r"><span class="n num">${s.seq}</span><div><div class="t">${esc(s.name)}</div><div class="s">${esc([s.area, farText(metres(S.pos, s)).replace(' away', '')].filter(Boolean).join('  ·  '))}</div></div></div>
+    <div class="acts">${s.directions ? `<a class="sqbtn" href="${esc(s.directions)}" target="_blank" rel="noopener" aria-label="Directions to ${esc(s.name)}">${I.nav}</a>` : ''}<button class="btn primary" data-act="checkin" data-stop="${esc(s.stopId)}">${I.cam}Check in</button></div></div>`;
 }
 
 const TABS = [['today', 'Today', I.home], ['map', 'Route', I.map], ['ranks', 'Ranks', I.trophy], ['pitch', 'Pitch', I.talk]];
 function render() {
   if (mapObj) { mapObj.remove(); mapObj = null; }
   const body = { today: viewToday, map: viewMap, ranks: viewRanks, pitch: viewPitch }[S.tab]();
+  $('#app').classList.toggle('mapview', S.tab === 'map');
   $('#app').innerHTML = `<div class="view">${body}</div>
-    <nav class="nav" aria-label="Sections"><div class="pill">${TABS.map(([id, label, icon]) => `<button data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${icon}<span>${label}</span></button>`).join('')}</div>
-    <button class="fab" data-act="invite" aria-label="Invite a doctor">${I.wa}<span>Invite</span></button></nav>`;
+    <nav class="nav" aria-label="Sections"><div class="tabs">${TABS.map(([id, label, icon]) => `<button data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''}><i>${icon}</i><span>${label}</span></button>`).join('')}</div></nav>`;
   if (S.tab === 'map') mountMap();
 }
 
-// ---------- visit report: photo proof, status, summary ----------
+// ---------- visit report: full screen, 3 steps (photo proof, status, note) ----------
 let visit = null, sheetMode = null;
 function openCheckin(stopId) {
   const stop = S.today.stops.find((s) => s.stopId === stopId); if (!stop) return;
   closeSheetNow(); sheetMode = 'visit';
-  visit = { stop, outcome: null, note: '', tags: new Set(), revisitOn: '', fix: null, gps: 'finding', photo: null, photoBusy: false, saving: false };
-  drawSheet(); requestAnimationFrame(() => $('#sheet-root').classList.add('open'));
+  visit = { step: 1, stop, outcome: null, note: '', tags: new Set(), revisitOn: '', fix: null, gps: 'finding', photo: null, photoBusy: false, saving: false };
+  drawFlow();
   findFix();
 }
 async function findFix() {
@@ -455,51 +482,73 @@ function setFix(fix) {
 }
 function gpsHtml() {
   const v = visit, again = '<button data-act="regps">Try again</button>';
-  const maps = v.fix ? `<a class="mapl" href="https://www.google.com/maps?q=${v.fix.lat},${v.fix.lng}" target="_blank" rel="noopener">Map</a>` : '';
+  const maps = v.fix ? `<a href="https://www.google.com/maps?q=${v.fix.lat},${v.fix.lng}" target="_blank" rel="noopener">Map</a>` : '';
   if (v.gps === 'finding') return `<div class="gps">${I.load}<div>Finding your location…</div></div>`;
-  if (v.gps === 'ok') return `<div class="gps ok">${I.pin}<div>You're at the clinic<small>${v.dist} m from the pin</small></div>${maps}</div>`;
-  if (v.gps === 'far') return `<div class="gps warn">${I.warn}<div>You're ${farText(v.dist).replace(' away', '')} from this clinic<small>You can still save. It will be checked and earns fewer points.</small></div>${again}</div>`;
+  if (v.gps === 'ok') return `<div class="gps ok"><span class="dot">${I.check}</span><div>At the clinic  ·  ${v.dist} m away</div>${maps}</div>`;
+  if (v.gps === 'far') return `<div class="gps warn">${I.warn}<div>${farText(v.dist).replace(' away', '')} from this clinic<small>You can still save. It is checked and earns fewer points.</small></div>${again}</div>`;
   if (v.gps === 'weak') return `<div class="gps warn">${I.warn}<div>Weak GPS signal<small>Step outside or near a window for full points.</small></div>${again}</div>`;
   if (v.gps === 'noclinic') return `<div class="gps">${I.pin}<div>Location recorded<small>This clinic has no map pin yet.</small></div>${maps}</div>`;
-  return `<div class="gps warn">${I.warn}<div>Location is off<small>Turn on location for this site to earn full points.</small></div>${again}</div>`;
+  return `<div class="gps warn">${I.warn}<div>Location is off<small>Turn on location to earn full points.</small></div>${again}</div>`;
 }
 function drawGps() { const el = $('#gps'); if (el && visit) el.innerHTML = gpsHtml(); }
 function photoHtml() {
   const v = visit;
   if (v.photoBusy) return `<div class="photo-take busy">${I.load}<b>Adding location to the photo…</b></div>`;
   if (v.photo) return `<div class="photo-done"><img src="${v.photo.data}" alt="Proof photo of ${esc(v.stop.name)}"><button class="retake" data-act="photo">${I.cam}Retake</button></div>`;
-  return `<button class="photo-take" data-act="photo">${I.cam}<b>Take photo</b><small>Selfie with the clinic board, or the clinic front. Location and time are added to it.</small></button>`;
+  return `<button class="photo-take" data-act="photo"><span class="cam">${I.cam}</span><b>Take photo</b><small>The clinic board or front. Time and location are added.</small></button>`;
 }
 function drawPhoto() { const el = $('#photo'); if (el && visit) el.innerHTML = photoHtml(); checkSave(); }
 function isoDay(addDays) { const d = new Date(Date.now() + addDays * 86400000); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
-function drawSheet() {
-  const v = visit, s = v.stop;
-  const ob = (id, pts) => `<button data-out="${id}" aria-pressed="${v.outcome === id}"><i class="radio"></i><span><b>${OUT[id][0]}</b><small>${OUT[id][1]}</small></span>${pts ? `<em>${pts}</em>` : ''}</button>`;
-  $('#sheet-root').innerHTML = `<div class="scrim" data-act="close"></div>
-  <section class="sheet" role="dialog" aria-modal="true" aria-label="Report visit at ${esc(s.name)}">
-    <div class="sheet-top"><h2>Report visit</h2><button class="x" data-act="close" aria-label="Close">${I.x}</button></div>
-    <div class="item"><i>${I.pin}</i><div><b>${esc(s.name)}</b><span>${esc(s.address || s.area || '')}</span></div></div>
-    <div class="q"><span class="step">1</span>Proof of visit</div>
+// Points shown on the status tiles. Same rules as the Ranks tab; the server decides the real number.
+const OUT_PTS = { met: '+5', interested: '+15', revisit: '+5', onboarded: '+60' };
+const OUT_IC = { met: I.user, interested: I.star, not_met: I.minus, revisit: I.clock, onboarded: I.check };
+function stepBody() {
+  const v = visit;
+  if (v.step === 1) return `<h3>Take a photo at the clinic</h3>
     <div id="photo">${photoHtml()}</div>
-    <input type="file" id="cam" accept="image/*" capture="environment" hidden>
     <div id="gps">${gpsHtml()}</div>
-    <div class="q"><span class="step">2</span>Status</div>
-    <div class="outcomes">${ob('met')}${ob('interested')}${ob('not_met')}${ob('revisit')}${ob('onboarded', '+60')}</div>
-    <div id="more"></div>
-    <div class="q"><span class="step">3</span>Visit summary</div>
-    <div class="input"><textarea id="note" rows="3" maxlength="500" placeholder="Who you met, what they said, what happens next">${esc(v.note)}</textarea></div>
-    <div class="label" style="margin-top:16px">Anything important?</div>
-    <div class="quick chips">${tagList().map((t) => `<button data-tag="${esc(t.id)}" aria-pressed="${v.tags.has(t.id)}">${esc(t.label)}</button>`).join('')}</div>
-    <div class="err" id="err"></div>
-    <div class="missing" id="missing"></div>
-    <button class="btn primary wide save" data-act="save" disabled>Save visit</button>
-    <button class="linkbtn" data-act="skip" data-stop="${esc(s.stopId)}">Can't visit? Skip this clinic</button>
+    <button class="linkbtn" style="margin-top:8px" data-act="skip" data-stop="${esc(v.stop.stopId)}">Can't visit? Skip this clinic</button>`;
+  if (v.step === 2) {
+    const tile = (id) => `<button class="out" data-out="${id}" aria-pressed="${v.outcome === id}"><span class="top"><span class="ic">${OUT_IC[id]}</span>${OUT_PTS[id] ? `<em>${OUT_PTS[id]}</em>` : ''}<span class="tick">${I.check}</span></span><b>${OUT[id][0]}</b></button>`;
+    return `<h3>How did it go?</h3>
+    <div class="outs" role="group" aria-label="Status">${tile('met')}${tile('interested')}${tile('not_met')}${tile('revisit')}
+      <button class="out wide" data-out="onboarded" aria-pressed="${v.outcome === 'onboarded'}"><span class="ic">${I.check}</span><span class="txt"><b>${OUT.onboarded[0]}</b><small>${OUT.onboarded[1]}</small></span><em>+60</em><span class="tick">${I.check}</span></button>
+    </div>
+    <div id="more" class="more"></div>`;
+  }
+  return `<h3>Add a short note</h3>
+    <div class="input notebox"><textarea id="note" rows="4" maxlength="500" placeholder="Who you met, what they said, what happens next">${esc(v.note)}</textarea></div>
+    <div class="pts-hint">+2 points for a useful note</div>
+    <div class="label">Tap all that apply</div>
+    <div class="quick chips">${tagList().map((t) => `<button data-tag="${esc(t.id)}" aria-pressed="${v.tags.has(t.id)}">${I.check}${esc(t.label)}</button>`).join('')}</div>`;
+}
+function drawFlow() {
+  const v = visit, s = v.stop, last = v.step === 3;
+  const root = $('#sheet-root'); root.classList.add('flow-on'); root.classList.remove('open');
+  root.innerHTML = `<section class="flow" role="dialog" aria-modal="true" aria-label="Report visit at ${esc(s.name)}">
+    <div class="flow-top">
+      ${v.step === 1 ? `<button class="x" data-act="close" aria-label="Close">${I.x}</button>` : `<button class="x" data-act="vback" aria-label="Back">${I.back}</button>`}
+      <h2>Report visit</h2><span class="count num">${v.step}/3</span>
+    </div>
+    <div class="steps" aria-hidden="true"><i class="on"></i><i class="${v.step > 1 ? 'on' : ''}"></i><i class="${v.step > 2 ? 'on' : ''}"></i></div>
+    <div class="flow-clinic"><i>${I.pin}</i><div><b>${esc(s.name)}</b><span>${esc(s.area || s.address || '')}</span></div></div>
+    <div class="flow-body" id="fbody">${stepBody()}</div>
+    <input type="file" id="cam" accept="image/*" capture="environment" hidden>
+    <div class="flow-foot"><div class="err" id="err"></div><div class="missing" id="missing"></div>
+      ${last ? '<button class="btn primary wide save" data-act="save" disabled>Save visit</button>' : '<button class="btn dark wide go" data-act="vnext" disabled>Next</button>'}</div>
   </section>`;
-  checkSave();
+  if (v.step === 2) drawMore(); else checkSave();
+  $('#fbody').scrollTop = 0;
+}
+function goStep(n) {
+  const v = visit; if (!v) return;
+  if (v.step === 3) v.note = $('#note')?.value ?? v.note;
+  if (v.step === 2) v.revisitOn = $('#revisit')?.value || v.revisitOn;
+  v.step = n; drawFlow();
 }
 function drawMore() {
-  const v = visit;
-  $('#more').innerHTML = v.outcome === 'revisit' ? `<label class="field"><span>Come back on</span><div class="input"><input type="date" id="revisit" min="${isoDay(0)}" value="${esc(v.revisitOn)}"></div></label>
+  const v = visit, el = $('#more'); if (!el) return;
+  el.innerHTML = v.outcome === 'revisit' ? `<label class="field"><span>Come back on</span><div class="input"><input type="date" id="revisit" min="${isoDay(0)}" value="${esc(v.revisitOn)}"></div></label>
       <div class="quick"><button data-day="1">Tomorrow</button><button data-day="3">In 3 days</button><button data-day="7">Next week</button></div>` : '';
   checkSave();
 }
@@ -509,14 +558,19 @@ function missing() {
   const out = [];
   if (!v.photo) out.push('a photo');
   if (!v.outcome) out.push('the status');
-  if (($('#note')?.value || v.note).trim().length < SUMMARY_MIN) out.push('a short summary');
+  if (($('#note')?.value ?? v.note).trim().length < SUMMARY_MIN) out.push('a short note');
   return out;
 }
+// Each step's button: step 1 needs the photo, step 2 the status (and a date for "come back later"), step 3 the note.
 function checkSave() {
-  const btn = $('.sheet .save'), el = $('#missing'); if (!btn || !visit || sheetMode !== 'visit') return;
-  const m = missing();
-  btn.disabled = !!m.length || visit.saving || visit.photoBusy;
-  if (el) el.textContent = m.length ? 'Add ' + m.join(', ').replace(/, ([^,]*)$/, ' and $1') + ' to save.' : '';
+  const v = visit; if (!v || sheetMode !== 'visit') return;
+  const btn = $('.flow-foot .btn'), el = $('#missing'); if (!btn) return;
+  let ok = false, msg = '';
+  if (v.step === 1) ok = !!v.photo && !v.photoBusy;
+  else if (v.step === 2) { ok = !!v.outcome && (v.outcome !== 'revisit' || !!($('#revisit')?.value || v.revisitOn)); msg = v.outcome === 'revisit' && !ok ? 'Pick a day to come back.' : ''; }
+  else { const m = missing(); ok = !m.length; msg = m.length ? `Add ${m.join(', ').replace(/, ([^,]*)$/, ' and $1')} to save.` : ''; }
+  btn.disabled = !ok || v.saving || v.photoBusy;
+  if (el) el.textContent = msg;
 }
 // Photo proof: the camera photo is shrunk and stamped with the clinic, time and GPS position, like a geo-tagged
 // camera app, so the picture alone shows where and when. The GPS is read again at the moment the photo is taken.
@@ -556,15 +610,17 @@ async function takePhoto(file) {
   v.photoBusy = false; drawPhoto();
 }
 function closeSheet() {
-  $('#sheet-root').classList.remove('open'); visit = null; skip = null; sheetMode = null;
-  setTimeout(() => { if (!sheetMode) $('#sheet-root').innerHTML = ''; }, 320);
+  const root = $('#sheet-root');
+  root.classList.remove('open', 'flow-on'); visit = null; skip = null; sheetMode = null;
+  if (root.querySelector('.flow')) { root.innerHTML = ''; return; }
+  setTimeout(() => { if (!sheetMode) root.innerHTML = ''; }, 320);
 }
-function closeSheetNow() { visit = null; skip = null; sheetMode = null; $('#sheet-root').classList.remove('open'); $('#sheet-root').innerHTML = ''; }
+function closeSheetNow() { visit = null; skip = null; sheetMode = null; $('#sheet-root').classList.remove('open', 'flow-on'); $('#sheet-root').innerHTML = ''; }
 async function saveVisit() {
   const v = visit; if (!v || v.saving || missing().length) return;
-  v.note = $('#note')?.value || ''; v.revisitOn = $('#revisit')?.value || '';
+  v.note = $('#note')?.value ?? v.note; v.revisitOn = $('#revisit')?.value || v.revisitOn;
   if (v.outcome === 'revisit' && !v.revisitOn) { $('#err').textContent = ERR.invalid_revisitOn; return; }
-  v.saving = true; const btn = $('.sheet .save'); btn.disabled = true; btn.innerHTML = I.load + 'Saving…'; $('#err').textContent = '';
+  v.saving = true; const btn = $('.flow .save'); btn.disabled = true; btn.innerHTML = I.load + 'Saving…'; $('#err').textContent = '';
   const body = { stopId: v.stop.stopId, outcome: v.outcome, note: v.note, tags: [...v.tags], revisitOn: v.revisitOn || undefined, fix: v.fix || undefined, photo: v.photo };
   try {
     const r = await api('/rep/visit', body);
@@ -581,23 +637,27 @@ async function saveVisit() {
   }
 }
 function showReward(r, v) {
-  S.lastStop = v.stop;
+  S.lastStop = v.stop; sheetMode = 'saved';
   const m = r.game.mission, left = Math.max(0, m.target - m.done);
   const won = [
-    r.levelUp ? `<div class="lvl">Level up: you are now ${esc(r.levelUp)}</div>` : '',
-    r.missionJustDone ? `<div>Daily target finished, +${m.bonus} bonus</div>` : '',
+    r.levelUp ? `<div>Level up: you are now ${esc(r.levelUp)}</div>` : '',
+    r.missionJustDone ? `<div>Daily target done  ·  +${m.bonus} bonus</div>` : '',
     ...(r.newBadges || []).map((b) => `<div>New badge: ${esc(b)}</div>`),
   ].join('');
-  $('.sheet').innerHTML = `<div class="sheet-top"><h2>Visit saved</h2><button class="x" data-act="close" aria-label="Close">${I.x}</button></div>
+  const share = S.invite?.code && ['met', 'interested', 'onboarded'].includes(v.outcome);
+  $('#sheet-root').innerHTML = `<section class="flow saved" role="dialog" aria-modal="true" aria-label="Visit saved">
     <div class="reward">
-      <div class="burst">${v.outcome === 'onboarded' ? I.star : I.check}</div>
+      <div class="ring"><div class="burst">${v.outcome === 'onboarded' ? I.star : I.check}</div></div>
       <div class="pts num">+${r.earned}</div>
-      <p>${v.outcome === 'onboarded' ? 'New partner onboarded. Great work.' : r.flagged ? 'Visit saved. Location will be checked.' : 'Visit saved.'}</p>
+      <h2>${v.outcome === 'onboarded' ? 'New partner onboarded' : r.flagged ? 'Saved. Location to be checked.' : 'Visit saved'}</h2>
+      <div class="sub num">${m.complete ? `${m.done} visits today` : `${m.done} of ${m.target} today  <span>·  ${left} to go</span>`}</div>
       ${won ? `<div class="won">${won}</div>` : ''}
-      <p style="margin-top:16px">${m.complete ? `${m.done} visits today` : `${m.done} of ${m.target} today, ${left} to go`}</p>
     </div>
-    ${S.invite?.code && ['met', 'interested', 'onboarded'].includes(v.outcome) ? `<button class="btn wa wide" style="margin-top:14px" data-act="invitestop">${v.tags.has('code') || v.tags.has('brochure') ? 'Send app link and brochure on Whatsapp' : 'Share brochure and code on Whatsapp'}</button>` : ''}
-    <button class="btn dark wide" style="margin-top:8px" data-act="close">Next clinic</button>`;
+    <div class="flow-foot">
+      ${share ? `<button class="btn wa wide" data-act="invitestop">${I.wa}${v.tags.has('code') || v.tags.has('brochure') ? 'Send app link on WhatsApp' : 'Share brochure and code on WhatsApp'}</button>` : ''}
+      <button class="btn dark wide" data-act="close">Next clinic</button>
+    </div>
+  </section>`;
   if (navigator.vibrate) navigator.vibrate(v.outcome === 'onboarded' ? [40, 60, 40, 60, 120] : 40);
 }
 
@@ -608,9 +668,9 @@ document.addEventListener('click', (e) => {
     const a = t.dataset.area;
     if (S.pick.has(a)) S.pick.delete(a); else if (S.pick.size < 4) S.pick.add(a); else { toast('Up to 4 areas a day'); return; }
     t.setAttribute('aria-pressed', S.pick.has(a));
-    const sum = $('#picksum'), rows = S.today?.suggest || [];
-    const n = rows.filter((r) => S.pick.has(r.area)).reduce((x, r) => x + r.open, 0);
-    if (sum) sum.textContent = S.pick.size ? `${S.pick.size} area${S.pick.size === 1 ? '' : 's'}, about ${Math.min(n, (S.today.targets?.visitsPerDay || 15) + 3)} clinics` : 'Pick up to 4 areas';
+    const sum = $('#picksum'), pn = $('#pickn');
+    if (sum) sum.textContent = pickSum(S.today);
+    if (pn) pn.textContent = `${S.pick.size} picked`;
     const go = $('[data-act="start"]') || $('[data-act="restart"]'); if (go) go.disabled = !S.pick.size;
     return;
   }
@@ -630,9 +690,11 @@ document.addEventListener('click', (e) => {
     document.querySelectorAll('[data-out]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.out === visit.outcome));
     drawMore(); return;
   }
-  if (t.dataset.day && visit) { visit.revisitOn = isoDay(Number(t.dataset.day)); $('#revisit').value = visit.revisitOn; return; }
+  if (t.dataset.day && visit) { visit.revisitOn = isoDay(Number(t.dataset.day)); $('#revisit').value = visit.revisitOn; checkSave(); return; }
   const a = t.dataset.act;
   if (a === 'checkin') openCheckin(t.dataset.stop);
+  else if (a === 'vnext' && visit) goStep(visit.step + 1);
+  else if (a === 'vback' && visit) goStep(visit.step - 1);
   else if (a === 'start' || a === 'restart') startDay();
   else if (a === 'changearea') openAreas();
   else if (a === 'more') addNearby();
@@ -645,14 +707,17 @@ document.addEventListener('click', (e) => {
   else if (a === 'refresh') loadToday({ quiet: true });
   else if (a === 'signout') signOut();
   else if (a === 'invite') openInvite();
-  else if (a === 'invitestop') { const st = S.lastStop || {}; openInvite({ name: st.name, phone: st.phones?.[0], audience: 'clinic' }); }
+  else if (a === 'invitestop') { const st = S.lastStop || {}; openInvite({ name: st.name, phone: st.phones?.[0], audience: 'clinic', stopId: st.stopId }); }
   else if (a === 'sendwa') sendWa();
   else if (a === 'copycode' && S.invite?.code) navigator.clipboard.writeText(S.invite.code).then(() => toast('Code copied'), () => toast(S.invite.code));
   else if (a === 'copylink' && S.invite?.code) navigator.clipboard.writeText(S.invite.link).then(() => toast('Link copied'), () => toast(S.invite.link));
 });
 document.addEventListener('change', (e) => { if (e.target.id === 'cam' && visit) takePhoto(e.target.files?.[0]); });
-document.addEventListener('input', (e) => { if (e.target.id === 'note' && visit) { visit.note = e.target.value; checkSave(); } });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#sheet-root').classList.contains('open')) closeSheet(); });
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'note' && visit) { visit.note = e.target.value; checkSave(); }
+  if (e.target.id === 'revisit' && visit) { visit.revisitOn = e.target.value; checkSave(); }
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ($('#sheet-root').classList.contains('open') || $('#sheet-root').classList.contains('flow-on'))) closeSheet(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me && Date.now() - (S.loadedAt || 0) > 120000) { S.loadedAt = Date.now(); loadToday({ quiet: true }); flushQueue(); } });
 
 // ---------- sign-in (SMS code through Firebase) ----------
@@ -660,19 +725,17 @@ let fb = null, signOut = () => { location.search = ''; };
 const loadScript = (src) => new Promise((ok, bad) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = bad; document.head.append(s); });
 
 function viewSignin(step, phone = '', err = '') {
-  $('#app').innerHTML = `<div class="signin view">
-    <div class="lander ${step === 'code' ? '' : 'pic'}">
-      ${step === 'code' ? `<button type="button" class="backbtn" id="back" aria-label="Use a different number">${I.back}</button>` : ''}
-      ${step === 'code' ? `<div class="brandrow"><img src="/icon.svg" alt=""><b>Frido Care Field</b></div><h1>Enter the 6-digit code</h1>`
-        : `<img class="heroimg" src="/rep/hero-beat.jpg" width="1080" height="1350" alt="Your beat plan for physio onboarding: a field rep with a route of clinics and the Frido Care app">`}
-    </div>
-    ${step === 'code' ? '' : `<ul class="props"><li>${I.cam}<span>Photo proof at each clinic</span></li><li>${I.wa}<span>Share the app and brochure</span></li><li>${I.trophy}<span>Earn points for every partner</span></li></ul>`}
+  const code = step === 'code';
+  $('#app').innerHTML = `<div class="signin view ${code ? 'code' : ''}">
+    ${code ? `<button type="button" class="backbtn" id="back" aria-label="Use a different number">${I.back}</button>`
+      : `<div class="lander"><div class="brand">frido</div><div class="app">Care Field</div></div>`}
     <form id="f" novalidate>
-      ${step === 'code'
-        ? `<label class="field"><span>Code sent to +91 ${esc(phone)}</span><div class="input"><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" autofocus></div></label>`
-        : `<label class="field"><span>Mobile Number</span><div class="input pre"><em>+91</em><input id="ph" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="10" placeholder="00000 00000" value="${esc(phone)}"></div></label>`}
+      ${code ? `<h1>Enter the code</h1><p class="sub">Sent to <b>+91 ${esc(phone)}</b></p>
+        <label class="field"><div class="input"><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="······" aria-label="6-digit code" autofocus></div></label>`
+      : `<h1>Sign in</h1><p class="sub">Use your work mobile number.</p>
+        <label class="field"><div class="input pre"><em>+91</em><input id="ph" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="10" placeholder="00000 00000" aria-label="Mobile number" value="${esc(phone)}"></div></label>`}
       <div class="err" id="err">${esc(err)}</div>
-      <button class="btn dark wide" id="go">${step === 'code' ? 'Sign in' : 'Continue'}</button>
+      <button class="btn dark wide" id="go">${code ? 'Sign in' : 'Continue'}</button>
     </form></div>`;
 }
 async function startAuth() {

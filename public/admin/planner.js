@@ -3,7 +3,7 @@
 import { leaflet, makeMap, pin } from './maps.js';
 
 export function planner({ S, api, render, toast, esc, fmt }) {
-  const P = S.bp = S.bp || { day: '', board: null, rep: '', areas: new Set(), pool: [], route: [], plan: null, busy: false, loading: false, dirty: false };
+  const P = S.bp = S.bp || { day: '', board: null, rep: '', areas: new Set(), pool: [], route: [], plan: null, busy: false, loading: false, dirty: false, auto: null, autoOut: null };
   const ZONES = { West: ['Kothrud', 'Baner', 'Aundh', 'Bavdhan', 'Pashan', 'Warje', 'Karve Nagar', 'Erandwane'], North: ['Wakad', 'Hinjewadi', 'Pimple Saudagar', 'Pimpri', 'Chinchwad', 'Vishrantwadi', 'Yerwada', 'Dhanori'],
     East: ['Viman Nagar', 'Kharadi', 'Kalyani Nagar', 'Koregaon Park', 'Wagholi', 'Hadapsar', 'Magarpatta', 'Mundhwa'], South: ['Katraj', 'Kondhwa', 'Sinhagad Road', 'Bibwewadi', 'Dhankawadi', 'Undri', 'NIBM'],
     Central: ['Shivajinagar', 'Deccan', 'Camp', 'Sadashiv Peth', 'Swargate', 'Kasba Peth'] };
@@ -15,7 +15,7 @@ export function planner({ S, api, render, toast, esc, fmt }) {
 
   async function loadBoard() {
     P.day = P.day || ist(0);
-    try { P.board = await api('/admin/beat?day=' + P.day); } catch (e) { toast('Could not load reps.'); }
+    try { [P.board, P.auto] = await Promise.all([api('/admin/beat?day=' + P.day), P.auto ? P.auto : api('/admin/autoplan').catch(() => null)]); } catch (e) { toast('Could not load reps.'); }
     if (S.tab === 'plans') render();
   }
   async function loadRep(keepRoute = false) {
@@ -40,12 +40,22 @@ export function planner({ S, api, render, toast, esc, fmt }) {
     const reps = P.board.reps || [];
     const rep = reps.find((r) => r.id === P.rep);
     const status = (r) => !r.plan ? '<span class="pillx">No plan</span>'
-      : `<span class="pillx ${r.plan.assigned ? 'ok' : ''}">${r.plan.assigned ? 'Assigned' : 'Own plan'}, ${r.plan.visited}/${r.plan.planned}</span>`;
+      : `<span class="pillx ${r.plan.assigned ? 'ok' : ''}">${r.plan.auto ? 'Auto' : r.plan.assigned ? 'Assigned' : 'Own plan'}, ${r.plan.visited}/${r.plan.planned}</span>`;
     const pool = byId();
+    const calText = (r) => r.calendar?.from === 'off' ? 'Day off in the weekly calendar' : r.calendar?.areas?.length ? (r.calendar.from === 'calendar' ? 'Calendar: ' : '') + r.calendar.areas.join(', ') : 'No localities set';
+    const unplanned = reps.filter((r) => !r.plan && r.calendar?.from !== 'off' && r.calendar?.areas?.length).length;
+    const AUTO_MSG = { assigned: 'assigned', already_assigned: 'already had a plan', started: 'already started', day_off: 'day off', no_localities: 'no localities set', no_open_clinics: 'no open clinics left' };
+    const out = P.autoOut && P.autoOut.day === P.day ? P.autoOut : null;
     const left = `<section class="panel bp-side">
       <div class="bp-days">${days.map((d, i) => `<button data-bpday="${d}" aria-pressed="${P.day === d}">${dayName(d, i)}</button>`).join('')}</div>
+      <div class="bp-auto">
+        <button class="btn dark sm" data-act="bpauto" ${P.busy || !unplanned ? 'disabled' : ''}>${unplanned ? `Auto-plan ${unplanned} rep${unplanned > 1 ? 's' : ''}` : 'Every rep is planned'}</button>
+        <label class="bp-tog"><input type="checkbox" data-act="bpautotoggle" ${P.auto?.enabled ? 'checked' : ''}> Every morning at 7</label>
+        <small class="muted">Builds a route from each rep's weekly calendar. Reps who already have a plan are left alone.${P.auto?.lastRun ? ` Last morning run: ${esc(P.auto.lastRun.day)}, ${P.auto.lastRun.assigned} assigned.` : ''}</small>
+        ${out ? `<div class="log">${out.results.map((r) => `${esc(r.name || 'Rep')}: ${esc(AUTO_MSG[r.status] || r.status)}${r.planned ? `, ${r.planned} stops` : ''}`).join('\n')}</div>` : ''}
+      </div>
       <div class="label">Reps</div>
-      <div class="bp-reps">${reps.map((r) => `<button class="bp-rep" data-bprep="${esc(r.id)}" aria-pressed="${P.rep === r.id}"><span><b>${esc(r.name)}</b><small>${esc(r.localities.join(', ') || 'No localities set')}</small></span>${status(r)}</button>`).join('') || '<p class="muted">No reps yet. Add them on the Team tab.</p>'}</div>
+      <div class="bp-reps">${reps.map((r) => `<button class="bp-rep" data-bprep="${esc(r.id)}" aria-pressed="${P.rep === r.id}"><span><b>${esc(r.name)}</b><small>${esc(calText(r))}</small></span>${status(r)}</button>`).join('') || '<p class="muted">No reps yet. Add them on the Team tab.</p>'}</div>
       ${rep ? `<div class="label">Localities for ${esc(rep.name.split(' ')[0])}</div>
         ${Object.entries(ZONES).map(([z, as]) => `<div class="bp-zone"><small>${z}</small><div>${as.map((a) => `<button class="chipx" data-bparea="${esc(a)}" aria-pressed="${P.areas.has(a)}">${esc(a)}</button>`).join('')}</div></div>`).join('')}` : ''}
     </section>`;
@@ -64,7 +74,7 @@ export function planner({ S, api, render, toast, esc, fmt }) {
         ${done.length ? `<div class="note-line ok">${done.length} clinic${done.length > 1 ? 's' : ''} already visited or skipped today stay on record.</div>` : ''}
         <div class="bp-grid"><div id="bpmap" class="bpmap"></div>
           <ol class="bp-route">${left2 || '<li class="muted">No stops yet. Pick localities, then click dots on the map.</li>'}</ol></div>
-        <div class="legend"><span><i style="background:#FFD100;border:1.5px solid #131313"></i>On the route</span><span><i style="background:#9AA0A6"></i>Available</span><span><i style="background:#18AA41"></i>Revisit due</span></div>
+        <div class="legend"><span><i style="background:#FFD100;border:1.5px solid #131313"></i>On the route</span><span><i style="background:#9D9D9D"></i>Available</span><span><i style="background:#159616"></i>Revisit due</span></div>
       </section></div>`;
   }
 
@@ -79,7 +89,7 @@ export function planner({ S, api, render, toast, esc, fmt }) {
     const pool = byId(), on = new Set(P.route), pts = [];
     for (const s of P.pool) {
       if (s.lat == null || on.has(s.stopId)) continue;
-      L.circleMarker([s.lat, s.lng], { radius: 6, color: '#fff', weight: 1.5, fillColor: s.revisitDue ? '#18AA41' : '#9AA0A6', fillOpacity: .95 })
+      L.circleMarker([s.lat, s.lng], { radius: 6, color: '#fff', weight: 1.5, fillColor: s.revisitDue ? '#159616' : '#9D9D9D', fillOpacity: .95 })
         .bindTooltip(`${esc(s.name)}<br><small>${esc(s.area)}, click to add</small>`).on('click', () => { P.route.push(s.stopId); P.dirty = true; render(); }).addTo(layers);
       pts.push([s.lat, s.lng]);
     }
@@ -116,6 +126,21 @@ export function planner({ S, api, render, toast, esc, fmt }) {
     P.busy = false; render();
   }
 
+  async function autoPlan() {
+    P.busy = true; render();
+    try {
+      const r = await api('/admin/beat/auto', { day: P.day });
+      P.autoOut = r; toast(r.assigned ? `${r.assigned} plan${r.assigned > 1 ? 's' : ''} assigned` : 'No new plans');
+      await loadBoard(); if (P.rep) await loadRep(false);
+    } catch (e) { toast(e.message === 'invalid_day' ? 'Pick today or a day in the next two weeks.' : 'Auto-plan did not work. Try again.'); }
+    P.busy = false; render();
+  }
+  async function toggleAuto(on) {
+    try { P.auto = { ...(P.auto || {}), ...(await api('/admin/autoplan', { enabled: on })) }; toast(on ? 'Plans will be built every morning at 7' : 'Morning auto-plan is off'); }
+    catch { toast('Could not change that. Try again.'); }
+    render();
+  }
+
   function click(t) {
     const d = t.dataset;
     if (d.bpday) { P.day = d.bpday; P.plan = null; P.pool = []; P.route = []; if (P.rep) loadRep(); else loadBoard(); return true; }
@@ -126,6 +151,8 @@ export function planner({ S, api, render, toast, esc, fmt }) {
     if (d.act === 'bpsuggest') { P.route = []; loadRep(false); return true; }
     if (d.act === 'bpopt') { shortest(); return true; }
     if (d.act === 'bpassign') { assign(); return true; }
+    if (d.act === 'bpauto') { autoPlan(); return true; }
+    if (d.act === 'bpautotoggle') { toggleAuto(t.checked); return true; }
     return false;
   }
   return { view, mount, load: () => (P.board ? (P.rep ? null : loadBoard()) : loadBoard()), click };

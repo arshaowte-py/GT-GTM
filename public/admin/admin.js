@@ -15,6 +15,7 @@ async function api(path, body) {
   if (DEMO) { demo = demo || await import('/admin/demo.js'); return demo.demoApi(path, body); }
   const r = await fetch('/api' + path, { method: body ? 'POST' : 'GET', headers: { authorization: 'Bearer ' + (await getToken()), ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && typeof stfToken === 'function' && stfToken()) { setStf(''); location.reload(); }   // email session ended
   if (!r.ok) { const e = new Error(j.error || 'server_error'); e.status = r.status; throw e; }
   return j;
 }
@@ -372,14 +373,16 @@ async function loadInvites() {
 // ---------- shell ----------
 const PAGES = {
   plans: { label: 'Beat plans', icon: 'route' }, field: { label: 'Field review', icon: 'camera' }, invites: { label: 'Invites', icon: 'send' },
-  map: { label: 'Lead map', icon: 'map' }, lab: { label: 'Source Lab', icon: 'flask' }, team: { label: 'Team', icon: 'users' }, calendar: { label: 'Weekly calendar', icon: 'calendar' },
+  map: { label: 'Lead map', icon: 'map' }, lab: { label: 'Source Lab', icon: 'flask' }, team: { label: 'Team', icon: 'users' }, calendar: { label: 'Weekly calendar', icon: 'calendar' }, access: { label: 'Access', icon: 'gear' },
 };
-const NAV = [{ items: ['plans', 'field', 'invites', 'map'] }, { title: 'Growth', items: ['lab'] }, { title: 'Setup', items: ['team', 'calendar'] }];
+const NAV = [{ items: ['plans', 'field', 'invites', 'map'] }, { title: 'Growth', items: ['lab'] }, { title: 'Setup', items: ['team', 'calendar', 'access'] }];
+const canAccess = () => DEMO || S.me?.stfRole === 'super_admin';
 const BP = planner({ S, api: (p, b) => api(p, b), render: () => render(), toast: (m) => toast(m), esc, fmt });
 const fieldDay = () => S.fday || istToday();
 const funRange = () => ({ from: S.funFrom || addDays(istToday(), -13), to: S.funTo || istToday(), label: S.funLabel ?? (S.funFrom ? '' : 'Last 14 days') });
 const reviewCount = () => (S.field && (!S.fday || S.fday === istToday()) ? S.field.visits.filter((v) => v.review).length : null);
 function navItem(id) {
+  if (id === 'access' && !canAccess()) return '';
   const p = PAGES[id], n = id === 'field' ? reviewCount() : null;
   return `<button class="nv" data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''} title="${esc(p.label)}">${icon(p.icon)}<span class="nl">${esc(p.label)}</span>${n ? `<span class="cnt red">${n}</span>` : ''}</button>`;
 }
@@ -413,7 +416,7 @@ function stripMetrics() {
   return m.map(([l, v], i) => `<div class="sm ${i === 3 && v ? 'warn' : ''}"><span>${l}</span><b>${fmt(v)}</b></div>`).join('');
 }
 function render() {
-  const body = { plans: BP.view, field: viewField, invites: viewInvites, map: viewMap, lab: viewLab, team: viewTeam, calendar: viewCalPage }[S.tab]();
+  const body = { plans: BP.view, field: viewField, invites: viewInvites, map: viewMap, lab: viewLab, team: viewTeam, calendar: viewCalPage, access: viewAccess }[S.tab]();
   document.title = `${PAGES[S.tab].label} · Frido Care Field`;
   const keep = document.querySelector('.side-nav')?.scrollTop || 0;
   $('#app').innerHTML = `<div class="shell ${S.navMin ? 'min' : ''} ${S.navOpen ? 'open' : ''}">${sidebar()}<div class="side-scrim" data-act="navclose"></div>
@@ -430,6 +433,49 @@ function render() {
   if (S.tab === 'plans') BP.mount();
   enhanceTables($('#app'), S.tab);
 }
+// ---------- Access: who can sign in to the admin with their work email (STF OTP login, super admins only) ----------
+const ROLE_L = { super_admin: 'Super admin', admin: 'Admin', member: 'Member' };
+function viewAccess() {
+  if (!canAccess()) return '<section class="panel"><h2>Access</h2><p class="sub">Only super admins who signed in with their work email can manage access.</p></section>';
+  const a = S.acc; if (!a) return '<div class="sk" style="height:420px"></div>';
+  const when = (t) => t ? new Date(t).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '–';
+  const users = Object.entries(a.users || {}).filter(([, u]) => !u.removed).map(([email, u]) => ({ email, ...u }));
+  return `<section class="panel"><h2>Pending requests</h2><div class="sub">People with a @myfrido.com email who asked to sign in. Super admins also get each request by email, with Approve and Reject buttons.</div><div class="scroll"><table>
+    <tr><th>Email</th><th>Name</th><th>Asked</th><th></th></tr>
+    ${(a.pending || []).map((p) => `<tr><td><b>${esc(p.email)}</b></td><td>${esc(p.name || '–')}</td><td>${esc(when(p.at))}</td><td class="r nowrap"><button class="btn dark sm" data-accd="approve" data-acce="${esc(p.email)}">Approve</button> <button class="btn light sm" data-accd="reject" data-acce="${esc(p.email)}">Reject</button></td></tr>`).join('') || '<tr><td colspan="4" class="muted">No pending requests.</td></tr>'}
+  </table></div></section>
+  <div class="grid2">
+    <section class="panel"><h2>On the list</h2><div class="sub">Anyone here can sign in to this admin with their work email. Super admins also manage this list. Removing someone ends their session at once.</div><div class="scroll"><table>
+      <tr><th>Email</th><th>Role</th><th>Last sign-in</th><th></th></tr>
+      ${users.map((u) => `<tr><td><b>${esc(u.email)}</b>${u.name ? `<br><span class="muted small">${esc(u.name)}</span>` : ''}</td>
+        <td><select class="acc-role" data-accrole="${esc(u.email)}" aria-label="Role for ${esc(u.email)}">${Object.entries(ROLE_L).map(([k, l]) => `<option value="${k}" ${u.role === k ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
+        <td>${esc(when(u.lastLogin))}</td><td class="r">${u.email === S.me?.email ? '<span class="muted small">You</span>' : `<button class="btn light sm" data-accrm="${esc(u.email)}">${S.accRm === u.email ? 'Confirm remove' : 'Remove'}</button>`}</td></tr>`).join('')}
+    </table></div></section>
+    <section class="panel"><h2>Add someone</h2><div class="sub">They can sign in straight away with a code sent to their work email.</div>
+      <form id="accadd"><label class="field"><span>Work email</span><div class="input"><input name="email" type="email" placeholder="name@myfrido.com" required></div></label>
+        <label class="field"><span>Role</span><div class="input"><select name="role"><option value="admin">Admin</option><option value="super_admin">Super admin</option><option value="member">Member</option></select></div></label>
+        <button class="btn dark" style="margin-top:16px">Add</button></form></section>
+  </div>
+  <section class="panel"><h2>Recent activity</h2><div class="sub">Sign-ins, requests and changes to the list.</div><div class="scroll"><table>
+    <tr><th>When</th><th>What</th><th>Email</th><th>By</th></tr>
+    ${(a.audit || []).slice(0, 30).map((x) => `<tr><td class="nowrap">${esc(when(x.at))}</td><td>${esc(String(x.type || '').replace(/_/g, ' '))}${x.role ? ` (${esc(ROLE_L[x.role] || x.role)})` : ''}</td><td>${esc(x.email || '')}</td><td>${esc(x.by || '')}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Nothing yet.</td></tr>'}
+  </table></div></section>`;
+}
+const ACC_ERR = { cannot_demote_self: 'You can\'t change your own role.', cannot_remove_self: 'You can\'t remove yourself.', last_super_admin: 'Keep at least one super admin.', domain: 'Use a @myfrido.com email.', super_admin_only: 'Only super admins can do that.' };
+async function accOp(body, ok) {
+  if (DEMO) { toast('Sample data: nothing is changed.'); return; }
+  const r = await authApi('admin', body).catch(() => ({ error: 'network' }));
+  if (r.error || r._status >= 400) { toast(ACC_ERR[r.error] || r.msg || 'That did not work. Try again.'); }
+  else if (ok) toast(ok);
+  S.accRm = null; await loadAccess();
+}
+async function loadAccess() {
+  if (!canAccess()) return render();
+  if (DEMO) { S.acc = { users: { 'arsh.a@myfrido.com': { role: 'super_admin', lastLogin: Date.now() - 36e5 }, 'sample.admin@myfrido.com': { role: 'admin', name: 'Sample Admin', lastLogin: Date.now() - 864e5 } }, pending: [{ email: 'new.person@myfrido.com', name: '', at: Date.now() - 18e5 }], audit: [{ at: Date.now() - 36e5, type: 'login', email: 'arsh.a@myfrido.com' }, { at: Date.now() - 18e5, type: 'access_requested', email: 'new.person@myfrido.com' }] }; return render(); }
+  const r = await authApi('admin', { op: 'list' }).catch(() => ({}));
+  if (r._status === 200) S.acc = r; else toast(ACC_ERR[r.error] || 'Could not load the access list.');
+  if (S.tab === 'access') render();
+}
 function viewCalPage() { return S.reps ? (viewCalendar() || '<section class="panel"><h2>Weekly beat calendar</h2><p class="sub">Add reps on the Team page first.</p></section>') : '<div class="sk" style="height:420px"></div>'; }
 async function loadOverview() { try { S.over = await api('/admin/overview'); } catch { /* strip stays empty */ } render(); }
 function palette() {
@@ -443,12 +489,14 @@ function go(tab) { S.tab = tab; S.navOpen = false; render(); LOAD[tab](); }
 async function loadMap() { try { S.map = await api('/admin/map'); } catch (e) { fail(e); } if (S.tab === 'map') render(); }
 async function loadLab() { try { [S.lab, S.areas, S.runs, S.enrich] = await Promise.all([api('/lab'), api('/lab/areas').then((r) => r.areas), api('/lab/runs').then((r) => r.runs), api('/lab/enrich')]); } catch (e) { fail(e); } if (S.tab === 'lab') render(); }
 async function loadTeam() { try { [S.reps, S.over] = await Promise.all([api('/admin/reps'), api('/admin/overview')]); } catch (e) { fail(e); } if (S.tab === 'team' || S.tab === 'calendar') render(); }
-const LOAD = { calendar: () => S.reps || loadTeam(), plans: () => BP.load(), field: () => S.field || loadField(), invites: loadInvites, map: () => S.map || loadMap(), lab: () => S.lab || loadLab(), team: loadTeam };
+const LOAD = { access: () => loadAccess(), calendar: () => S.reps || loadTeam(), plans: () => BP.load(), field: () => S.field || loadField(), invites: loadInvites, map: () => S.map || loadMap(), lab: () => S.lab || loadLab(), team: loadTeam };
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-tab],[data-metric],[data-area],[data-act],[data-ffilter],[data-photo],[data-bpday],[data-bprep],[data-bparea],[data-bpdel],[data-bpmove],[data-calday],[data-nav],[data-navsec],[data-actorreset]'); if (!t) return;
+  const t = e.target.closest('[data-tab],[data-metric],[data-area],[data-act],[data-ffilter],[data-photo],[data-bpday],[data-bprep],[data-bparea],[data-bpdel],[data-bpmove],[data-calday],[data-nav],[data-navsec],[data-actorreset],[data-accd],[data-accrm]'); if (!t) return;
   if (BP.click(t)) return;
   if (t.dataset.calday) { const set = S.cal.days[t.dataset.calday], a = t.dataset.calarea; if (set.has(a)) set.delete(a); else if (set.size < 4) set.add(a); else toast('Up to 4 localities a day'); render(); return; }
+  if (t.dataset.accd) { accOp({ op: 'decide', email: t.dataset.acce, d: t.dataset.accd }, t.dataset.accd === 'approve' ? 'Approved. They\'ve been emailed.' : 'Request rejected.'); return; }
+  if (t.dataset.accrm) { if (S.accRm !== t.dataset.accrm) { S.accRm = t.dataset.accrm; render(); return; } accOp({ op: 'remove', email: t.dataset.accrm }, 'Removed.'); return; }
   if (t.dataset.act === 'calsave') { saveCalendar(); return; }
   if (t.dataset.act === 'calclear') { Object.values(S.cal.days).forEach((x) => x.clear()); render(); return; }
   if (t.dataset.act === 'funreload') { S.fun = null; render(); loadInvites(); return; }
@@ -477,6 +525,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('change', (e) => {
   if (e.target.matches('[data-frep]')) { S.frep = e.target.value; render(); }
   else if (e.target.matches('[data-enarea]')) { S.enArea = e.target.value; }
+  else if (e.target.matches('[data-accrole]')) { accOp({ op: 'set_role', email: e.target.dataset.accrole, role: e.target.value }, 'Role changed.'); }
   else if (e.target.matches('[data-calrep]')) { S.calRep = e.target.value; S.cal = null; render(); }
 });
 document.addEventListener('keydown', (e) => {
@@ -487,6 +536,7 @@ document.addEventListener('submit', async (e) => {
   const f = e.target; e.preventDefault();
   try {
     if (f.id === 'goal') { S.goalText = $('#goaltext').value; S.plan = (await api('/lab/plan', { goal: S.goalText })).plan; S.log = ''; S.auto = null; render(); }
+    else if (f.id === 'accadd') { const d = new FormData(f); accOp({ op: 'add', email: String(d.get('email') || '').trim().toLowerCase(), role: d.get('role') }, 'Added.'); }
     else if (f.id === 'autoform') { autoPlan(Math.max(0, Number(new FormData(f).get('cap')) || 0)); }
     else if (f.dataset.actor) {
       const d = new FormData(f); let input; try { input = JSON.parse(String(d.get('input') || '')); } catch { return toast('The input is not valid JSON'); }
@@ -514,38 +564,116 @@ document.addEventListener('submit', async (e) => {
   } catch (err) { toast(err.message === 'invalid_phone' ? 'Check the mobile number.' : err.message === 'code_in_use' ? 'That code belongs to another rep.' : err.message === 'invalid_code' ? 'That code is not valid.' : 'That did not work. Try again.'); }
 });
 
-// ---------- sign-in (same SMS flow as the rep app) ----------
-let fb = null, signOut = () => {}, verifier = null;
+// ---------- sign-in: work email (STF OTP login, codes from foundersoffice-stf@myfrido.com) or mobile (Firebase SMS) ----------
+// Email uses the STF OTP login API at /api/auth (codebase stf-auth-gt, portal gt-admin) and the central mail relay.
+let fb = null, verifier = null, fbReady = null;
+const STF_TK = 'stf_auth_' + location.host;
+const stfToken = () => { try { return localStorage.getItem(STF_TK) || ''; } catch { return ''; } };
+const setStf = (t) => { try { t ? localStorage.setItem(STF_TK, t) : localStorage.removeItem(STF_TK); } catch { /* storage blocked */ } };
+let signOut = async () => { setStf(''); try { await fb?.signOut(); } catch { /* ignore */ } location.reload(); };
 const loadScript = (src) => new Promise((ok, bad) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = bad; document.head.append(s); });
-function signin(step, phone = '', err = '') {
-  $('#app').innerHTML = `<div class="signin"><form id="si" novalidate><img class="si-logo" src="/icon.svg" alt=""><div class="eyebrow">Frido Care Field · Admin</div><h1>${step === 'code' ? 'Enter the 6-digit code' : 'Enter your mobile number'}</h1>
-    <label class="field"><span>${step === 'code' ? 'Code sent to +91 ' + esc(phone) : 'Mobile Number'}</span><div class="input ${step === 'code' ? '' : 'pre'}">${step === 'code' ? '' : '<em>+91</em>'}<input id="v" inputmode="numeric" maxlength="${step === 'code' ? 6 : 10}" value="${step === 'code' ? '' : esc(phone)}" autofocus></div></label>
-    <div class="err" id="err">${esc(err)}</div><button class="btn dark wide" id="go">${step === 'code' ? 'Sign in' : 'Continue'}</button></form></div>`;
+function loadFirebase() {
+  fbReady = fbReady || (async () => {
+    await loadScript('/__/firebase/10.14.1/firebase-app-compat.js'); await loadScript('/__/firebase/10.14.1/firebase-auth-compat.js'); await loadScript('/__/firebase/init.js');
+    fb = window.firebase.auth(); return fb;
+  })();
+  return fbReady;
 }
-function phoneStep(phone = '', err = '') {
-  signin('phone', phone, err);
-  $('#si').addEventListener('submit', async (e) => {
-    e.preventDefault(); e.stopImmediatePropagation();
-    const ph = $('#v').value.replace(/\D/g, '').slice(-10); if (!/^[6-9]\d{9}$/.test(ph)) { $('#err').textContent = 'Enter your 10-digit mobile number.'; return; }
-    $('#go').disabled = true;
-    try { verifier = verifier || new window.firebase.auth.RecaptchaVerifier('recaptcha', { size: 'invisible' }); const conf = await fb.signInWithPhoneNumber('+91' + ph, verifier); codeStep(ph, conf); }
-    catch (x) { console.error('send code', x); phoneStep(ph, 'Could not send the code.' + (x?.code ? ` (${x.code})` : '')); }
-  }, true);
+async function authApi(action, body) {
+  const t = stfToken();
+  const r = await fetch('/api/auth/' + action, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', ...(t ? { authorization: 'Bearer ' + t } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({})); j._status = r.status; return j;
 }
-function codeStep(ph, conf, err = '') {
-  signin('code', ph, err);
-  $('#si').addEventListener('submit', async (e) => { e.preventDefault(); e.stopImmediatePropagation(); $('#go').disabled = true; try { await conf.confirm($('#v').value.replace(/\D/g, '')); } catch { codeStep(ph, conf, 'That code is not right. Try again.'); } }, true);
+const SI = { tab: 'email', email: '', phone: '' };
+function signin(inner, err = '') {
+  const tabs = `<div class="seg si-tabs" role="tablist"><button type="button" role="tab" data-si="email" aria-selected="${SI.tab === 'email'}" aria-pressed="${SI.tab === 'email'}">Work email</button><button type="button" role="tab" data-si="phone" aria-selected="${SI.tab === 'phone'}" aria-pressed="${SI.tab === 'phone'}">Mobile number</button></div>`;
+  $('#app').innerHTML = `<div class="signin"><form id="si" novalidate><img class="si-logo" src="/icon.svg" alt=""><div class="eyebrow">Frido Care Field · Admin</div>${inner.tabs === false ? '' : tabs}<h1>${inner.title}</h1>${inner.sub ? `<p class="si-sub">${inner.sub}</p>` : ''}
+    ${inner.body}<div class="err" id="err" role="alert">${esc(err)}</div>${inner.button ? `<button class="btn dark wide" id="go">${inner.button}</button>` : ''}${inner.after || ''}</form></div>`;
+  $('#si').onsubmit = (e) => { e.preventDefault(); inner.submit?.(); };
+  document.querySelectorAll('[data-si]').forEach((b) => { b.onclick = () => { SI.tab = b.dataset.si; SI.tab === 'email' ? emailStep() : phoneStep(); }; });
+  document.querySelectorAll('[data-sia]').forEach((b) => { b.onclick = () => inner.actions?.[b.dataset.sia]?.(); });
+  setTimeout(() => $('#si input')?.focus(), 0);
 }
+const errSet = (m) => { const e = $('#err'); if (e) e.textContent = m || ''; };
+// Email: one address → 6-digit code by email (10 minutes, 5 tries). Not on the list → access request to the super admins.
+function emailStep(err = '') {
+  SI.tab = 'email';
+  signin({ title: 'Sign in with your work email', sub: 'We\'ll email you a 6-digit code from foundersoffice-stf@myfrido.com.', button: 'Send code',
+    body: `<label class="field"><span>Work email</span><div class="input"><input id="em" type="email" autocomplete="email" placeholder="you@myfrido.com" value="${esc(SI.email)}"></div></label>`,
+    submit: async () => {
+      SI.email = $('#em').value.trim().toLowerCase();
+      if (!/^[^@\s]+@myfrido\.com$/.test(SI.email)) return errSet('Use your @myfrido.com email.');
+      $('#go').disabled = true; $('#go').textContent = 'Sending…';
+      let j; try { j = await authApi('request-code', { email: SI.email }); } catch { return emailStep('Network error. Try again.'); }
+      if (j.status === 'code_sent') return emailCode(j);
+      if (j.status === 'pending') return emailPending(j);
+      if (j.status === 'rejected') return emailStep('Your access request for this email was declined recently. Ask a portal admin.');
+      if (j.error === 'wait') return emailCode({ ttlMin: 10, note: `A code was just sent. You can resend in ${j.retryIn}s.` });
+      if (j.error === 'mail_off') return emailStep('Email sign-in isn\'t switched on yet. Use your mobile number for now.');
+      emailStep(j.message || 'Something went wrong. Try again.');
+    } }, err);
+}
+function emailCode(j, err = '') {
+  signin({ title: 'Check your email', sub: `Code sent to <b>${esc(SI.email)}</b>. It expires in ${j.ttlMin || 10} minutes.`, button: 'Sign in',
+    body: `${j.testCode ? `<div class="note-line">Test mode, no email sent. Code: <b>${esc(j.testCode)}</b></div>` : ''}${j.note ? `<div class="note-line">${esc(j.note)}</div>` : ''}
+      <label class="field"><span>6-digit code</span><div class="input"><input id="code" class="otp-in" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*"></div></label>`,
+    after: `<div class="si-links"><button type="button" class="link" data-sia="resend">Resend code</button><button type="button" class="link" data-sia="back">Use another email</button></div>`,
+    actions: {
+      back: () => emailStep(),
+      resend: async () => { const r = await authApi('request-code', { email: SI.email }).catch(() => ({})); if (r.status === 'code_sent') return emailCode(r); errSet(r.error === 'wait' ? `Wait ${r.retryIn}s before resending.` : (r.message || 'Could not resend.')); },
+    },
+    submit: async () => {
+      const code = $('#code').value.replace(/\D/g, '');
+      if (code.length !== 6) return errSet('Enter all 6 digits.');
+      $('#go').disabled = true;
+      const r = await authApi('verify-code', { email: SI.email, code }).catch(() => ({}));
+      if (r.token) { setStf(r.token); return enter(); }
+      if (r.error === 'wrong') return emailCode(j, `Wrong code. ${r.left} ${r.left === 1 ? 'try' : 'tries'} left.`);
+      if (['expired', 'locked', 'no_code'].includes(r.error)) return emailStep(r.message);
+      emailCode(j, r.message || 'Could not sign in. Try again.');
+    } }, err);
+  const c = $('#code'); if (c) c.oninput = () => { c.value = c.value.replace(/\D/g, '').slice(0, 6); if (c.value.length === 6) $('#si').requestSubmit(); };
+}
+function emailPending(j) {
+  signin({ title: 'Access requested', sub: `<b>${esc(SI.email)}</b> isn't on the admin list yet. We've emailed the super admins to approve you. You'll get an email once they do, then sign in here.`,
+    body: j.testApproveLink ? `<div class="note-line">Test mode: <a href="${esc(j.testApproveLink)}" target="_blank" rel="noopener">approve link</a></div>` : '',
+    after: '<div class="si-links"><button type="button" class="link" data-sia="back">Use another email</button></div>', actions: { back: () => emailStep() } });
+}
+// Mobile: Firebase phone sign-in (SMS), as before.
+async function phoneStep(err = '') {
+  SI.tab = 'phone';
+  signin({ title: 'Sign in with your mobile', sub: 'We\'ll text you a 6-digit code.', button: 'Continue',
+    body: `<label class="field"><span>Mobile number</span><div class="input pre"><em>+91</em><input id="v" inputmode="numeric" maxlength="10" value="${esc(SI.phone)}" autocomplete="tel-national"></div></label>`,
+    submit: async () => {
+      const ph = $('#v').value.replace(/\D/g, '').slice(-10); SI.phone = ph;
+      if (!/^[6-9]\d{9}$/.test(ph)) return errSet('Enter your 10-digit mobile number.');
+      $('#go').disabled = true;
+      try { await loadFirebase(); verifier = verifier || new window.firebase.auth.RecaptchaVerifier('recaptcha', { size: 'invisible' }); const conf = await fb.signInWithPhoneNumber('+91' + ph, verifier); phoneCode(ph, conf); }
+      catch (x) { console.error('send code', x); phoneStep('Could not send the code.' + (x?.code ? ` (${x.code})` : '')); }
+    } }, err);
+}
+function phoneCode(ph, conf, err = '') {
+  signin({ title: 'Enter the 6-digit code', sub: `Sent to +91 ${esc(ph)}.`, button: 'Sign in',
+    body: '<label class="field"><span>6-digit code</span><div class="input"><input id="code" class="otp-in" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></div></label>',
+    after: '<div class="si-links"><button type="button" class="link" data-sia="back">Use another number</button></div>', actions: { back: () => phoneStep() },
+    submit: async () => { $('#go').disabled = true; try { await conf.confirm($('#code').value.replace(/\D/g, '')); } catch { phoneCode(ph, conf, 'That code is not right. Try again.'); } } }, err);
+}
+// After either sign-in: check the account with gtApi and open the admin.
+async function enter() {
+  try { S.me = await api('/me'); }
+  catch (e) {
+    const viaEmail = !!stfToken(); setStf(''); try { await fb?.signOut(); } catch { /* ignore */ }
+    return viaEmail ? emailStep(e.status === 401 ? 'That sign-in has ended. Sign in again.' : 'Could not open the admin. Try again.') : phoneStep('This number is not registered.');
+  }
+  if (S.me.role !== 'admin') { await signOut(); return; }
+  render(); BP.load(); loadOverview();
+}
+getToken = async () => stfToken() || (fb?.currentUser ? fb.currentUser.getIdToken() : null);
 async function start() {
   if (DEMO) { render(); BP.load(); loadOverview(); return; }
-  try { await loadScript('/__/firebase/10.14.1/firebase-app-compat.js'); await loadScript('/__/firebase/10.14.1/firebase-auth-compat.js'); await loadScript('/__/firebase/init.js'); }
-  catch { signin('phone', '', 'Sign-in could not load. Check your internet and reload.'); return; }
-  fb = window.firebase.auth(); getToken = () => fb.currentUser.getIdToken(); signOut = () => fb.signOut();
-  fb.onAuthStateChanged(async (u) => {
-    if (!u) return phoneStep();
-    try { S.me = await api('/me'); } catch { await fb.signOut(); return phoneStep('', 'This number is not registered.'); }
-    if (S.me.role !== 'admin') { await fb.signOut(); return phoneStep('', 'This page is for admins. Use the rep app instead.'); }
-    render(); BP.load(); loadOverview();
-  });
+  if (stfToken()) return enter();
+  try { await loadFirebase(); }
+  catch { return emailStep(); }   // phone sign-in could not load; email still works
+  fb.onAuthStateChanged((u) => { if (stfToken()) return; if (!u) return SI.tab === 'phone' ? phoneStep() : emailStep(); enter(); });
 }
 start();

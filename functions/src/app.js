@@ -33,8 +33,8 @@ export function createApp({ store, requireUser, now = istNow }) {
 
   // ---------- everyone ----------
   api.get('/me', (req, res) => {
-    const { id, role, name, zones, localities, targets } = req.user;
-    res.json({ id: maskPhone(id), role, name, zones, localities, targets, outcomes: Object.entries(OUTCOMES).map(([k, o]) => ({ id: k, label: o.label })),
+    const { id, role, name, zones, localities, targets, email, stfRole } = req.user;
+    res.json({ id: email || maskPhone(id), role, name, zones, localities, targets, ...(email ? { email, stfRole, signIn: 'email' } : { signIn: 'phone' }), outcomes: Object.entries(OUTCOMES).map(([k, o]) => ({ id: k, label: o.label })),
       tags: Object.entries(TAGS).map(([k, label]) => ({ id: k, label })), skipReasons: Object.entries(SKIP_REASONS).map(([k, label]) => ({ id: k, label })) });
   });
 

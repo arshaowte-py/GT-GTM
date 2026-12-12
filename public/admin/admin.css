@@ -419,3 +419,13 @@ th:empty::after{content:none}
 .actor textarea.bulk{min-height:80px;font-size:12px}
 .conn .keyrow small{align-self:center;font-size:12px;color:var(--text-secondary)}
 .panel .phead+.kpis{margin-top:var(--s12)}
+/* sign-in: work email / mobile */
+.si-tabs{display:flex;margin-top:var(--s20)}
+.si-tabs button{flex:1;justify-content:center;text-align:center}
+.signin .si-sub{color:var(--text-secondary);font-size:13px;margin-top:var(--s8);line-height:1.4}
+.signin .note-line{margin-top:var(--s16)}
+.otp-in{letter-spacing:.5em;font-size:20px!important;font-weight:600;font-variant-numeric:tabular-nums}
+.si-links{display:flex;justify-content:space-between;gap:var(--s8);margin-top:var(--s12)}
+.signin #go{margin-top:var(--s16)}
+.acc-role{height:32px;border:1px solid var(--stroke-use1);border-radius:var(--r8);background:var(--bg-primary);padding:0 var(--s8);font-size:12.5px}
+.si-tabs+h1{margin-top:var(--s20)}

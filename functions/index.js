@@ -1,16 +1,19 @@
 // Cloud Functions entry for codebase `gt` (asia-south1). Hosting sends /api/** here (firebase.json).
 import { onRequest } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
+import { defineSecret } from 'firebase-functions/params';
 import { runAutoPlan } from './src/autoplan.js';
 import { createApp } from './src/app.js';
 import { makeStore } from './src/store.js';
 import { makeRequireUser } from './src/auth.js';
 
+// Checks admin email sign-in sessions (issued by codebase stf-auth-gt). Set by scripts/stf-email-setup.sh.
+const STF_SESSION_SECRET = defineSecret('STF_SESSION_SECRET');
 const store = makeStore();
 const app = createApp({ store, requireUser: makeRequireUser() });
 
 export const gtApi = onRequest(
-  { region: 'asia-south1', memory: '512MiB', timeoutSeconds: 60, concurrency: 40, maxInstances: 5, invoker: 'public' },
+  { region: 'asia-south1', memory: '512MiB', timeoutSeconds: 60, concurrency: 40, maxInstances: 5, invoker: 'public', secrets: [STF_SESSION_SECRET] },
   app,
 );
 

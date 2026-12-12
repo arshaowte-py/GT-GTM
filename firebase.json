@@ -4,29 +4,102 @@
       "codebase": "gt",
       "source": "functions",
       "runtime": "nodejs22",
-      "ignore": ["node_modules", "test", ".git", "*.log"]
+      "ignore": [
+        "node_modules",
+        "test",
+        ".git",
+        "*.log"
+      ]
+    },
+    {
+      "source": "stf-auth-functions",
+      "codebase": "stf-auth-gt",
+      "runtime": "nodejs20",
+      "ignore": [
+        "node_modules",
+        ".git",
+        "*.log"
+      ]
     }
   ],
   "hosting": [
     {
       "target": "gt",
       "public": "public",
-      "ignore": ["firebase.json", "**/.*"],
+      "ignore": [
+        "firebase.json",
+        "**/.*"
+      ],
       "headers": [
-        { "source": "**", "headers": [
-          { "key": "X-Content-Type-Options", "value": "nosniff" },
-          { "key": "Referrer-Policy", "value": "same-origin" },
-          { "key": "Permissions-Policy", "value": "geolocation=(self), camera=(self)" }
-        ]}
+        {
+          "source": "**",
+          "headers": [
+            {
+              "key": "X-Content-Type-Options",
+              "value": "nosniff"
+            },
+            {
+              "key": "Referrer-Policy",
+              "value": "same-origin"
+            },
+            {
+              "key": "Permissions-Policy",
+              "value": "geolocation=(self), camera=(self)"
+            }
+          ]
+        }
       ],
       "rewrites": [
-        { "source": "/p/**", "function": { "functionId": "gtApi", "region": "asia-south1" } },
-        { "source": "/a/**", "function": { "functionId": "gtApi", "region": "asia-south1" } },
-        { "source": "/b/**", "function": { "functionId": "gtApi", "region": "asia-south1" } },
-        { "source": "/i/**", "function": { "functionId": "gtApi", "region": "asia-south1" } },
-        { "source": "/api/**", "function": { "functionId": "gtApi", "region": "asia-south1" } },
-        { "source": "/admin/**", "destination": "/admin/index.html" },
-        { "source": "**", "destination": "/rep/index.html" }
+        {
+          "source": "/api/auth/**",
+          "function": {
+            "functionId": "stfAuthGt",
+            "region": "asia-south1"
+          }
+        },
+        {
+          "source": "/p/**",
+          "function": {
+            "functionId": "gtApi",
+            "region": "asia-south1"
+          }
+        },
+        {
+          "source": "/a/**",
+          "function": {
+            "functionId": "gtApi",
+            "region": "asia-south1"
+          }
+        },
+        {
+          "source": "/b/**",
+          "function": {
+            "functionId": "gtApi",
+            "region": "asia-south1"
+          }
+        },
+        {
+          "source": "/i/**",
+          "function": {
+            "functionId": "gtApi",
+            "region": "asia-south1"
+          }
+        },
+        {
+          "source": "/api/**",
+          "function": {
+            "functionId": "gtApi",
+            "region": "asia-south1"
+          }
+        },
+        {
+          "source": "/admin/**",
+          "destination": "/admin/index.html"
+        },
+        {
+          "source": "**",
+          "destination": "/rep/index.html"
+        }
       ]
     }
   ]

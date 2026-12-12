@@ -14,7 +14,7 @@
     {
       "source": "stf-auth-functions",
       "codebase": "stf-auth-gt",
-      "runtime": "nodejs20",
+      "runtime": "nodejs22",
       "ignore": [
         "node_modules",
         ".git",

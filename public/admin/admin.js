@@ -2,11 +2,12 @@
 // Add ?demo=1 to try it with made-up numbers and no sign-in.
 import { planner } from './planner.js';
 import { leaflet, makeMap } from './maps.js';
+import { icon, dateButton, enhanceTables, toggleTheme, theme, openPalette, addDays, rangeLabel } from './ui.js';
 const DEMO = new URLSearchParams(location.search).has('demo');
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => Number(n || 0).toLocaleString('en-IN');
-const S = { tab: 'plans', field: null, fday: '', ffilter: 'all', frep: '', photos: {}, me: null, map: null, metric: 'contacts', sel: null, lab: null, areas: null, runs: null, plan: null, log: '', reps: null, over: null, busy: false };
+const S = { navMin: (() => { try { return localStorage.getItem('gt-nav-min') === '1'; } catch { return false; } })(), navOpen: false, closed: (() => { try { return JSON.parse(localStorage.getItem('gt-nav-closed') || '{}'); } catch { return {}; } })(), tab: 'plans', field: null, fday: '', ffilter: 'all', frep: '', photos: {}, me: null, map: null, metric: 'contacts', sel: null, lab: null, areas: null, runs: null, plan: null, log: '', reps: null, over: null, busy: false };
 
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2600); }
 let getToken = async () => null, demo = null;
@@ -30,9 +31,7 @@ function locPill(v) {
 }
 function viewField() {
   const f = S.field;
-  const days = Array.from({ length: 14 }, (_, i) => new Date(Date.now() + 5.5 * 3600000 - i * 86400000).toISOString().slice(0, 10));
   const head = `<div class="fbar">
-      <label class="pick"><span>Day</span><select data-fday>${days.map((d, i) => `<option value="${d}" ${(S.fday || days[0]) === d ? 'selected' : ''}>${i === 0 ? 'Today' : i === 1 ? 'Yesterday' : new Date(d + 'T06:00:00Z').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}</option>`).join('')}</select></label>
       ${f ? `<label class="pick"><span>Rep</span><select data-frep><option value="">Everyone</option>${[...new Set([...f.plans.map((p) => p.rep), ...f.visits.map((v) => v.rep)])].filter(Boolean).sort().map((r) => `<option ${S.frep === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></label>` : ''}
       <button class="btn light sm" data-act="freload">Refresh</button></div>`;
   if (!f) return head + '<div class="sk" style="height:520px"></div>';
@@ -98,17 +97,17 @@ async function openPhoto(id) {
   catch { $('.lb-img', box).innerHTML = '<span class="muted">The photo could not be loaded.</span>'; }
 }
 async function loadField() {
-  const day = S.fday || istToday();
+  const day = fieldDay();
   try { const [p, v] = await Promise.all([api('/admin/plans?day=' + day), api('/admin/visits?day=' + day)]); S.field = { plans: p.plans, visits: v.visits, summary: v.summary }; }
   catch (e) { fail(e); }
   if (S.tab === 'field') render();
 }
 
 // ---------- Lead map ----------
-const ZONE_COL = { West: '#2F6FDE', North: '#18AA41', East: '#C96A00', South: '#8E3BD1', Central: '#131313' };
+const ZONE_COL = { West: '#307FE2', North: '#159616', East: '#B39200', South: '#1D4D8A', Central: '#636363' };
 const METRICS = { contacts: 'All contacts', uncalled: 'Uncalled mobiles', visited: 'Visited', converted: 'Converted' };
 const STAGES = ['Not called', 'Attempted', 'Connected', 'Meeting', 'Converted'];
-const STAGE_COL = ['#9AA0A6', '#C96A00', '#2F6FDE', '#8E3BD1', '#18AA41'];
+const STAGE_COL = ['#9D9D9D', '#B39200', '#307FE2', '#1D4D8A', '#159616'];
 let leadLayers = null;
 async function mountLeadMap() {
   const el = document.getElementById('leadmap'), m = S.map; if (!el || !m) return;
@@ -217,8 +216,7 @@ function viewTeam() {
     <tr><th>Name</th><th>Phone</th><th>Role</th><th>Area</th><th>Onboarding code</th><th class="r">Visits/day</th><th class="r">Onboard/week</th><th>Status</th></tr>
     ${reps.reps.map((r) => `<tr><td><b>${esc(r.name)}</b></td><td>${esc(r.phone)}</td><td>${esc(r.role)}</td><td>${esc([...r.localities, ...r.zones.map((z) => z + ' zone')].join(', ') || 'Not set')}</td><td>${r.code ? esc(r.code) : '<span class="pillx warn">Not set</span>'}</td><td class="r">${r.targets.visitsPerDay || 15}</td><td class="r">${r.targets.onboardPerWeek ?? 5}</td><td>${r.active ? '<span class="pillx ok">Active</span>' : '<span class="pillx">Off</span>'}</td></tr>`).join('')}
   </table></div></section>
-  ${viewCalendar()}
-  <div class="grid2" style="grid-template-columns:1fr 1fr">
+  <div class="grid2 even">
     <section class="panel"><h2>Add or update a rep</h2><div class="sub">Use the same mobile number to update someone.</div>
       <form id="repform"><div class="formgrid">
         <label class="field"><span>Mobile Number</span><div class="input pre"><em>+91</em><input name="phone" inputmode="numeric" maxlength="10" required></div></label>
@@ -254,7 +252,7 @@ function viewCalendar() {
 }
 async function saveCalendar() {
   const cal = Object.fromEntries(Object.entries(S.cal.days).map(([d, set]) => [d, [...set]]));
-  try { await api('/admin/reps', { id: S.cal.id, calendar: cal }); toast('Calendar saved'); S.bp && (S.bp.board = null); S.cal = null; await loadTeam(); }
+  try { await api('/admin/reps', { id: S.cal.id, calendar: cal }); toast('Calendar saved'); S.bp && (S.bp.board = null); S.cal = null; await loadTeam(); render(); }
   catch (e) { fail(e); }
 }
 
@@ -262,8 +260,7 @@ async function saveCalendar() {
 function bar(v, max) { return `<div class="prog"><i style="width:${max ? Math.round(100 * v / max) : 0}%"></i></div>`; }
 function viewInvites() {
   const f = S.fun, inv = S.inv;
-  const ranges = [[7, '7 days'], [14, '14 days'], [30, '30 days'], [90, '90 days']];
-  const head = `<div class="fbar"><div class="seg" role="group" aria-label="Period">${ranges.map(([n, l]) => `<button data-funrange="${n}" aria-pressed="${(S.funRange || 14) === n}">${l}</button>`).join('')}</div><button class="btn light sm" data-act="funreload">Refresh</button></div>`;
+  const head = '';
   if (!f) return head + '<div class="sk" style="height:520px"></div>';
   const t = f.totals, steps = [['Sent', t.sent], ['Opened anything', t.opened], ['Opened the brochure', t.brochure], ['Tapped a store link', t.store], ...(f.installsLoaded ? [['Installed', t.installs], ['Signed up', t.signups]] : [])];
   const dmax = Math.max(1, ...f.byDay.map((d) => d.sent));
@@ -276,12 +273,12 @@ function viewInvites() {
     <div class="kpi"><b>${t.medianHoursToOpen == null ? '–' : t.medianHoursToOpen + ' h'}</b><span>Time to first open</span></div>
     <div class="kpi"><b>${f.installsLoaded ? fmt(t.installs) : '–'}</b><span>Installs</span></div>
   </div>
-  <div class="grid2">
+  <div class="grid2 even">
     <section class="panel"><h2>Funnel</h2><div class="sub">${esc(f.from)} to ${esc(f.to)}. Each invite counts once per step, however many times it was tapped.</div>
       <div class="funnel wide">${steps.map(([l, v]) => `<div><span>${l}</span><i style="width:${Math.max(1, 100 * v / Math.max(1, t.sent))}%"></i><b>${fmt(v)}</b></div>`).join('')}</div>
       ${f.installsLoaded ? '' : '<p class="sub" style="margin-top:10px">Installs and sign-ups come from the Frido Care backend. Paste them below to complete the funnel.</p>'}</section>
     <section class="panel"><h2>By day</h2><div class="sub">Invites sent, and how many were opened</div><div class="scroll"><table>
-      <tr><th>Day</th><th style="width:40%">Sent</th><th class="r">Sent</th><th class="r">Opened</th><th class="r">Brochure</th><th class="r">Store</th></tr>
+      <tr><th>Day</th><th style="width:30%"></th><th class="r">Sent</th><th class="r">Opened</th><th class="r">Brochure</th><th class="r">Store</th></tr>
       ${[...f.byDay].reverse().map((d) => `<tr><td class="nowrap">${esc(new Date(d.day + 'T06:00:00Z').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', ''))}</td><td style="min-width:90px">${bar(d.sent, dmax)}</td><td class="r">${d.sent}</td><td class="r">${d.opened}</td><td class="r">${d.brochure}</td><td class="r">${d.store}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No invites in this period.</td></tr>'}
     </table></div></section>
   </div>
@@ -298,41 +295,105 @@ function viewInvites() {
     <div class="log" id="instlog"></div></section>`;
 }
 async function loadInvites() {
-  const n = S.funRange || 14, from = new Date(Date.now() + 5.5 * 3600000 - (n - 1) * 86400000).toISOString().slice(0, 10);
-  try { [S.fun, S.inv] = await Promise.all([api('/admin/funnel?from=' + from), api('/admin/invites')]); } catch (e) { fail(e); }
+  const r = funRange();
+  try { [S.fun, S.inv] = await Promise.all([api(`/admin/funnel?from=${r.from}&to=${r.to}`), api('/admin/invites')]); } catch (e) { fail(e); }
   if (S.tab === 'invites') render();
 }
 
 // ---------- shell ----------
-const TABS = [['plans', 'Beat plans'], ['field', 'Field'], ['invites', 'Invites'], ['map', 'Lead map'], ['lab', 'Source Lab'], ['team', 'Team']];
+const PAGES = {
+  plans: { label: 'Beat plans', icon: 'route' }, field: { label: 'Field review', icon: 'camera' }, invites: { label: 'Invites', icon: 'send' },
+  map: { label: 'Lead map', icon: 'map' }, lab: { label: 'Source Lab', icon: 'flask' }, team: { label: 'Team', icon: 'users' }, calendar: { label: 'Weekly calendar', icon: 'calendar' },
+};
+const NAV = [{ items: ['plans', 'field', 'invites', 'map'] }, { title: 'Growth', items: ['lab'] }, { title: 'Setup', items: ['team', 'calendar'] }];
 const BP = planner({ S, api: (p, b) => api(p, b), render: () => render(), toast: (m) => toast(m), esc, fmt });
+const fieldDay = () => S.fday || istToday();
+const funRange = () => ({ from: S.funFrom || addDays(istToday(), -13), to: S.funTo || istToday(), label: S.funLabel ?? (S.funFrom ? '' : 'Last 14 days') });
+const reviewCount = () => (S.field && (!S.fday || S.fday === istToday()) ? S.field.visits.filter((v) => v.review).length : null);
+function navItem(id) {
+  const p = PAGES[id], n = id === 'field' ? reviewCount() : null;
+  return `<button class="nv" data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''} title="${esc(p.label)}">${icon(p.icon)}<span class="nl">${esc(p.label)}</span>${n ? `<span class="cnt red">${n}</span>` : ''}</button>`;
+}
+function sidebar() {
+  const rc = reviewCount();
+  return `<aside class="side" aria-label="Main">
+    <div class="side-top"><button class="lock" data-tab="plans" aria-label="Frido Care Field, Beat plans"><img src="/icon.svg" alt=""><img class="wm" src="/brand/frido-white.svg" alt="Frido" onerror="this.remove()"></button>
+      <button class="side-col" data-act="navmin" aria-label="${S.navMin ? 'Expand' : 'Collapse'} sidebar">${icon('sidebar')}</button></div>
+    <button class="side-search" data-act="cmdk">${icon('search')}<span>Search</span><kbd>⌘K</kbd></button>
+    <nav class="side-nav">${NAV.map((g) => g.title
+      ? `<div class="nsec ${S.closed[g.title] ? 'shut' : ''}"><button class="nsh" data-navsec="${g.title}" aria-expanded="${!S.closed[g.title]}">${g.title} <span>›</span></button>${S.closed[g.title] ? '' : g.items.map(navItem).join('')}</div>`
+      : g.items.map(navItem).join('')).join('')}</nav>
+    <div class="side-foot">
+      <button class="nv" data-tab="team" title="Settings">${icon('gear')}<span class="nl">Settings</span></button>
+      <div class="chip" title="An initiative of STF · FO Frido"><span class="av">FC<i></i></span><span class="ct"><b>Frido Care Field</b><small>${DEMO ? 'Sample data' : 'Live · Pune'}</small></span>
+        <button class="bell" data-tab="field" aria-label="Field review${rc ? `, ${rc} to review` : ''}">${icon('bell')}${rc ? '<i></i>' : ''}</button></div>
+    </div></aside>`;
+}
+function stripLeft() {
+  const t = `<h1>${esc(PAGES[S.tab].label)}</h1>`;
+  if (S.tab === 'field') return t + dateButton({ id: 'fday', mode: 'day', value: { from: fieldDay(), to: fieldDay(), label: fieldDay() === istToday() ? 'Today' : fieldDay() === addDays(istToday(), -1) ? 'Yesterday' : '' }, min: addDays(istToday(), -60), max: istToday(), scope: 'All reps',
+    onApply: (v) => { S.fday = v.from; S.frep = ''; S.field = null; render(); loadField(); } });
+  if (S.tab === 'invites') return t + dateButton({ id: 'fun', mode: 'range', value: funRange(), min: addDays(istToday(), -89), max: istToday(), scope: 'Invites sent',
+    onApply: (v) => { S.funFrom = v.from; S.funTo = v.to; S.funLabel = v.label || ''; S.fun = null; render(); loadInvites(); } });
+  return t;
+}
+function stripMetrics() {
+  const lb = S.over?.leaderboard; if (!lb) return '';
+  const sum = (k) => lb.reduce((a, r) => a + (r[k] || 0), 0);
+  const m = [['Visits today', sum('today')], ['Visits this week', sum('week')], ['Onboarded this week', sum('onboardedWeek')], ['Off-site this week', sum('flaggedWeek')]];
+  return m.map(([l, v], i) => `<div class="sm ${i === 3 && v ? 'warn' : ''}"><span>${l}</span><b>${fmt(v)}</b></div>`).join('');
+}
 function render() {
-  const body = { plans: BP.view, field: viewField, invites: viewInvites, map: viewMap, lab: viewLab, team: viewTeam }[S.tab]();
-  $('#app').innerHTML = `<header class="top"><div class="brand"><img src="/icon.svg" alt="">Frido Care Field<span class="muted" style="font-weight:400">Admin</span></div>
-    <nav class="tabs">${TABS.map(([id, l]) => `<button data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${l}</button>`).join('')}</nav>
-    ${DEMO ? '<span class="pillx warn">Sample data</span>' : '<button class="link" data-act="signout">Sign out</button>'}</header>${body}`;
+  const body = { plans: BP.view, field: viewField, invites: viewInvites, map: viewMap, lab: viewLab, team: viewTeam, calendar: viewCalPage }[S.tab]();
+  document.title = `${PAGES[S.tab].label} · Frido Care Field`;
+  const keep = document.querySelector('.side-nav')?.scrollTop || 0;
+  $('#app').innerHTML = `<div class="shell ${S.navMin ? 'min' : ''} ${S.navOpen ? 'open' : ''}">${sidebar()}<div class="side-scrim" data-act="navclose"></div>
+    <main class="canvas"><header class="strip">
+      <div class="strip-l"><button class="ibtn menu" data-act="navopen" aria-label="Open menu">${icon('menu')}</button>${stripLeft()}</div>
+      <div class="strip-m">${stripMetrics()}</div>
+      <div class="strip-r">${DEMO ? '<span class="pillx warn">Sample data</span>' : ''}
+        <button class="ibtn" data-act="theme" aria-pressed="${theme() === 'dark'}" aria-label="Switch to ${theme() === 'dark' ? 'day' : 'night'} mode">${icon(theme() === 'dark' ? 'sun' : 'moon')}</button>
+        ${DEMO ? '' : `<button class="ibtn" data-act="signout" aria-label="Sign out" title="Sign out">${icon('out')}</button>`}</div>
+    </header><div class="page page-${S.tab}">${body}</div></main></div>`;
+  const nav = document.querySelector('.side-nav'); if (nav) nav.scrollTop = keep;
   if (S.tab === 'field') fillThumbs();
   if (S.tab === 'map') mountLeadMap();
   if (S.tab === 'plans') BP.mount();
+  enhanceTables($('#app'), S.tab);
 }
+function viewCalPage() { return S.reps ? (viewCalendar() || '<section class="panel"><h2>Weekly beat calendar</h2><p class="sub">Add reps on the Team page first.</p></section>') : '<div class="sk" style="height:420px"></div>'; }
+async function loadOverview() { try { S.over = await api('/admin/overview'); } catch { /* strip stays empty */ } render(); }
+function palette() {
+  const items = Object.entries(PAGES).map(([id, p]) => ({ group: 'Pages', label: p.label, icon: p.icon, go: () => go(id) }));
+  for (const r of S.bp?.board?.reps || []) items.push({ group: 'Reps', label: r.name, hint: (r.localities || []).join(', '), icon: 'users', go: () => { go('plans'); BP.click({ dataset: { bprep: r.id } }); } });
+  for (const a of S.map?.areas || []) items.push({ group: 'Localities', label: a.area, hint: `${a.zone} · ${fmt(a.contacts)} contacts`, icon: 'map', go: () => { S.sel = a.area; go('map'); } });
+  items.push({ group: 'Actions', label: theme() === 'dark' ? 'Switch to day mode' : 'Switch to night mode', icon: theme() === 'dark' ? 'sun' : 'moon', go: () => { toggleTheme(); render(); } });
+  openPalette(items, (x) => x.go());
+}
+function go(tab) { S.tab = tab; S.navOpen = false; render(); LOAD[tab](); }
 async function loadMap() { try { S.map = await api('/admin/map'); } catch (e) { fail(e); } if (S.tab === 'map') render(); }
 async function loadLab() { try { [S.lab, S.areas, S.runs] = await Promise.all([api('/lab'), api('/lab/areas').then((r) => r.areas), api('/lab/runs').then((r) => r.runs)]); } catch (e) { fail(e); } if (S.tab === 'lab') render(); }
-async function loadTeam() { try { [S.reps, S.over] = await Promise.all([api('/admin/reps'), api('/admin/overview')]); } catch (e) { fail(e); } if (S.tab === 'team') render(); }
-const LOAD = { plans: () => BP.load(), field: () => S.field || loadField(), invites: loadInvites, map: () => S.map || loadMap(), lab: () => S.lab || loadLab(), team: loadTeam };
+async function loadTeam() { try { [S.reps, S.over] = await Promise.all([api('/admin/reps'), api('/admin/overview')]); } catch (e) { fail(e); } if (S.tab === 'team' || S.tab === 'calendar') render(); }
+const LOAD = { calendar: () => S.reps || loadTeam(), plans: () => BP.load(), field: () => S.field || loadField(), invites: loadInvites, map: () => S.map || loadMap(), lab: () => S.lab || loadLab(), team: loadTeam };
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-tab],[data-metric],[data-area],[data-act],[data-ffilter],[data-photo],[data-bpday],[data-bprep],[data-bparea],[data-bpdel],[data-bpmove],[data-calday],[data-funrange]'); if (!t) return;
+  const t = e.target.closest('[data-tab],[data-metric],[data-area],[data-act],[data-ffilter],[data-photo],[data-bpday],[data-bprep],[data-bparea],[data-bpdel],[data-bpmove],[data-calday],[data-nav],[data-navsec]'); if (!t) return;
   if (BP.click(t)) return;
   if (t.dataset.calday) { const set = S.cal.days[t.dataset.calday], a = t.dataset.calarea; if (set.has(a)) set.delete(a); else if (set.size < 4) set.add(a); else toast('Up to 4 localities a day'); render(); return; }
   if (t.dataset.act === 'calsave') { saveCalendar(); return; }
   if (t.dataset.act === 'calclear') { Object.values(S.cal.days).forEach((x) => x.clear()); render(); return; }
-  if (t.dataset.funrange) { S.funRange = Number(t.dataset.funrange); S.fun = null; render(); loadInvites(); return; }
   if (t.dataset.act === 'funreload') { S.fun = null; render(); loadInvites(); return; }
   if (t.dataset.ffilter) { S.ffilter = t.dataset.ffilter; render(); return; }
   if (t.dataset.photo) { openPhoto(t.dataset.photo); return; }
   if (t.dataset.act === 'lbclose' || t.id === 'lightbox') { $('#lightbox').hidden = true; return; }
   if (t.dataset.act === 'freload') { S.field = null; render(); loadField(); return; }
-  if (t.dataset.tab) { S.tab = t.dataset.tab; render(); LOAD[S.tab](); }
+  if (t.dataset.tab) { go(t.dataset.tab); }
+  else if (t.dataset.navsec) { S.closed[t.dataset.navsec] = !S.closed[t.dataset.navsec]; try { localStorage.setItem('gt-nav-closed', JSON.stringify(S.closed)); } catch { /* session only */ } render(); }
+  else if (t.dataset.act === 'navmin') { S.navMin = !S.navMin; try { localStorage.setItem('gt-nav-min', S.navMin ? '1' : '0'); } catch { /* session only */ } render(); }
+  else if (t.dataset.act === 'navopen') { S.navOpen = true; render(); }
+  else if (t.dataset.act === 'navclose') { S.navOpen = false; render(); }
+  else if (t.dataset.act === 'theme') { toggleTheme(); render(); }
+  else if (t.dataset.act === 'cmdk') palette();
   else if (t.dataset.metric) { S.metric = t.dataset.metric; render(); }
   else if (t.dataset.area) { S.sel = S.sel === t.dataset.area ? null : t.dataset.area; render(); }
   else if (t.dataset.act === 'clearsel') { S.sel = null; render(); }
@@ -340,11 +401,13 @@ document.addEventListener('click', (e) => {
   else if (t.dataset.act === 'signout') signOut();
 });
 document.addEventListener('change', (e) => {
-  if (e.target.matches('[data-fday]')) { S.fday = e.target.value; S.frep = ''; S.field = null; render(); loadField(); }
-  else if (e.target.matches('[data-frep]')) { S.frep = e.target.value; render(); }
+  if (e.target.matches('[data-frep]')) { S.frep = e.target.value; render(); }
   else if (e.target.matches('[data-calrep]')) { S.calRep = e.target.value; S.cal = null; render(); }
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#lightbox') && !$('#lightbox').hidden) $('#lightbox').hidden = true; });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('#lightbox') && !$('#lightbox').hidden) $('#lightbox').hidden = true;
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && document.querySelector('.shell')) { e.preventDefault(); palette(); }
+});
 document.addEventListener('submit', async (e) => {
   const f = e.target; e.preventDefault();
   try {
@@ -374,7 +437,7 @@ document.addEventListener('submit', async (e) => {
 let fb = null, signOut = () => {}, verifier = null;
 const loadScript = (src) => new Promise((ok, bad) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = bad; document.head.append(s); });
 function signin(step, phone = '', err = '') {
-  $('#app').innerHTML = `<div class="signin"><div class="backbtn"></div><form id="si" novalidate><div class="eyebrow">Frido Care Field, Admin</div><h1>${step === 'code' ? 'Enter the 6-digit code' : 'Enter your mobile number'}</h1>
+  $('#app').innerHTML = `<div class="signin"><form id="si" novalidate><img class="si-logo" src="/icon.svg" alt=""><div class="eyebrow">Frido Care Field · Admin</div><h1>${step === 'code' ? 'Enter the 6-digit code' : 'Enter your mobile number'}</h1>
     <label class="field"><span>${step === 'code' ? 'Code sent to +91 ' + esc(phone) : 'Mobile Number'}</span><div class="input ${step === 'code' ? '' : 'pre'}">${step === 'code' ? '' : '<em>+91</em>'}<input id="v" inputmode="numeric" maxlength="${step === 'code' ? 6 : 10}" value="${step === 'code' ? '' : esc(phone)}" autofocus></div></label>
     <div class="err" id="err">${esc(err)}</div><button class="btn dark wide" id="go">${step === 'code' ? 'Sign in' : 'Continue'}</button></form></div>`;
 }
@@ -393,7 +456,7 @@ function codeStep(ph, conf, err = '') {
   $('#si').addEventListener('submit', async (e) => { e.preventDefault(); e.stopImmediatePropagation(); $('#go').disabled = true; try { await conf.confirm($('#v').value.replace(/\D/g, '')); } catch { codeStep(ph, conf, 'That code is not right. Try again.'); } }, true);
 }
 async function start() {
-  if (DEMO) { render(); BP.load(); return; }
+  if (DEMO) { render(); BP.load(); loadOverview(); return; }
   try { await loadScript('/__/firebase/10.14.1/firebase-app-compat.js'); await loadScript('/__/firebase/10.14.1/firebase-auth-compat.js'); await loadScript('/__/firebase/init.js'); }
   catch { signin('phone', '', 'Sign-in could not load. Check your internet and reload.'); return; }
   fb = window.firebase.auth(); getToken = () => fb.currentUser.getIdToken(); signOut = () => fb.signOut();
@@ -401,7 +464,7 @@ async function start() {
     if (!u) return phoneStep();
     try { S.me = await api('/me'); } catch { await fb.signOut(); return phoneStep('', 'This number is not registered.'); }
     if (S.me.role !== 'admin') { await fb.signOut(); return phoneStep('', 'This page is for admins. Use the rep app instead.'); }
-    render(); BP.load();
+    render(); BP.load(); loadOverview();
   });
 }
 start();

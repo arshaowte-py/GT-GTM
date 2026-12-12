@@ -74,7 +74,7 @@ export function planner({ S, api, render, toast, esc, fmt }) {
         ${done.length ? `<div class="note-line ok">${done.length} clinic${done.length > 1 ? 's' : ''} already visited or skipped today stay on record.</div>` : ''}
         <div class="bp-grid"><div id="bpmap" class="bpmap"></div>
           <ol class="bp-route">${left2 || '<li class="muted">No stops yet. Pick localities, then click dots on the map.</li>'}</ol></div>
-        <div class="legend"><span><i style="background:#FFD100;border:1.5px solid #131313"></i>On the route</span><span><i style="background:#9AA0A6"></i>Available</span><span><i style="background:#18AA41"></i>Revisit due</span></div>
+        <div class="legend"><span><i style="background:#FFD100;border:1.5px solid #131313"></i>On the route</span><span><i style="background:#9D9D9D"></i>Available</span><span><i style="background:#159616"></i>Revisit due</span></div>
       </section></div>`;
   }
 
@@ -89,7 +89,7 @@ export function planner({ S, api, render, toast, esc, fmt }) {
     const pool = byId(), on = new Set(P.route), pts = [];
     for (const s of P.pool) {
       if (s.lat == null || on.has(s.stopId)) continue;
-      L.circleMarker([s.lat, s.lng], { radius: 6, color: '#fff', weight: 1.5, fillColor: s.revisitDue ? '#18AA41' : '#9AA0A6', fillOpacity: .95 })
+      L.circleMarker([s.lat, s.lng], { radius: 6, color: '#fff', weight: 1.5, fillColor: s.revisitDue ? '#159616' : '#9D9D9D', fillOpacity: .95 })
         .bindTooltip(`${esc(s.name)}<br><small>${esc(s.area)}, click to add</small>`).on('click', () => { P.route.push(s.stopId); P.dirty = true; render(); }).addTo(layers);
       pts.push([s.lat, s.lng]);
     }

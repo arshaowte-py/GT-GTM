@@ -8,6 +8,7 @@
 //     WhatsApp opt-in recorded (wa_optin)      -> WhatsApp campaign, can message now
 //     a mobile, no opt-in                      -> needs opt-in first (call, or an opt-in message); no blasts
 //     no mobile                                -> hold until enriched
+import { isField } from './people.js';
 import { placeOf, mobilesOf, patchAreas, candidates, FIELD_SEGMENTS } from './beat.js';
 import { segOf, stageOf } from './leadmodel.js';
 import { ZONES } from './sourcelab.js';
@@ -21,7 +22,7 @@ export const CHANNELS = {
   corporate: { label: 'Corporate sales', team: 'EWA corporate team' },
 };
 const DEFAULT_DAYS = 6;
-const isRep = (r) => r.active !== false && String(r.role || '').toLowerCase() !== 'admin';
+const isRep = isField;
 
 /** Which channel works this lead, given the localities field reps cover. Null = not a lead to work. */
 export function channelOf(c, covered) {

@@ -30,12 +30,13 @@ test('auto-plan: no clinic goes to two reps; existing plans, days off and admins
     { id: 'c', name: 'Chirag', calendar: { tue: ['Kothrud'] } },
     { id: 'd', name: 'Dev', localities: ['Kothrud'] },
     { id: 'e', name: 'Esha', localities: [] },
-    { id: 'f', name: 'Boss', role: 'Admin', localities: ['Kothrud'] },
+    { id: 'f', name: 'Boss', role: 'Admin', localities: [] },     // admin, no patch: not field
+    { id: 'h', name: 'Ira', role: 'admin', localities: ['Kothrud'] }, // admin with a patch: planned like a rep
     { id: 'g', name: 'Gone', active: false, localities: ['Kothrud'] },
   ];
   const plans = [{ repId: 'd', day: DAY, stops: [{ stopId: '919800000003', state: 'open' }] }];
   const out = autoPlanDay({ reps, contacts, visits: [], plans, day: DAY, at: '2026-12-14T01:30:00Z', by: 'Auto-plan' });
-  assert.deepEqual(out.results.map((r) => [r.name, r.status]), [['Asha', 'assigned'], ['Bina', 'no_open_clinics'], ['Chirag', 'day_off'], ['Dev', 'started'], ['Esha', 'no_localities']]);
+  assert.deepEqual(out.results.map((r) => [r.name, r.status]), [['Asha', 'assigned'], ['Bina', 'no_open_clinics'], ['Chirag', 'day_off'], ['Dev', 'started'], ['Esha', 'no_localities'], ['Ira', 'no_open_clinics']]);
   assert.equal(out.plans.length, 1);
   const p = out.plans[0];
   assert.deepEqual(p.stops.map((s) => s.stopId).sort(), ['919800000001', '919800000002']);   // never the DNC one

@@ -25,7 +25,7 @@ test('work days come from the weekly calendar, 6 without one', () => {
 test('weekly plan: target = per day x work days, capped by open clinics; short reps get nearby uncovered areas', () => {
   const reps = [
     { id: 'r1', name: 'Asha', role: 'rep', localities: ['Baner'], targets: { visitsPerDay: 2 }, calendar: { mon: ['Baner'], tue: ['Baner'] } },
-    { id: 'r2', name: 'Boss', role: 'admin', localities: ['Kothrud'] },
+    { id: 'r2', name: 'Boss', role: 'admin', localities: [] },   // an admin with no patch is not in the field
   ];
   const contacts = [c('a', 'Baner'), c('b', 'Baner'), c('c', 'Baner'), c('d', 'Aundh'), c('e', 'Aundh'), c('f', 'Kharadi', { wa_optin: true }), c('g', 'Kharadi', { segment: 'corporate' })];
   const p = leadPlan({ contacts, reps, visits: [], today: '2026-12-12' });

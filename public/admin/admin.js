@@ -397,29 +397,78 @@ function locCell(r) {
   const t = { on: ['ok', 'On'], off: ['bad', 'Off'], ask: ['', 'Not shared yet'], unknown: ['', 'Unknown'] }[r.loc] || ['', r.loc];
   return `<span class="pillx ${t[0]}">${t[1]}</span>${r.locSince ? ` <span class="muted">since ${hm(r.locSince)}</span>` : ''}${r.offCount > 1 ? ` <span class="muted">· off ${r.offCount}×</span>` : ''}`;
 }
+const FSTAT = { moving: ['ok', 'In the field'], gap: ['warn', 'Long gap'], done: ['ok', 'Plan done'], not_started: ['', 'Not started'] };
+const OUT_L = { met: 'Met', interested: 'Interested', onboarded: 'Onboarded', revisit: 'Revisit', not_met: 'Not met' };
+const REP_COL = ['#307FE2', '#159616', '#B39200', '#1D4D8A', '#9C27B0', '#E8590C', '#636363', '#0F9D9A'];
+const dur = (m) => (m == null ? '–' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`);
+function sinceCell(r) {
+  if (r.sinceMin == null) return '<span class="muted">–</span>';
+  const warn = r.fieldStatus === 'gap';
+  return `<b class="${warn ? 'amber' : ''}">${dur(r.sinceMin)}</b>${r.sinceFrom === 'visit' ? '' : '<br><span class="muted small">since the day started, no visit yet</span>'}`;
+}
+function liveCard(r, i) {
+  const open = S.liveOpen === r.phone, pct = r.planned ? Math.round(100 * r.covered / r.planned) : 0, st = FSTAT[r.fieldStatus] || ['', r.fieldStatus];
+  return `<article class="lc ${r.fieldStatus}">
+    <header class="lc-top"><span class="lc-sw" style="background:${REP_COL[i % REP_COL.length]}"></span><div class="lc-name"><b>${esc(r.name || 'Rep')}</b><span class="muted small">${esc(r.phone)} · <span class="dot ${r.status}"></span>App ${STATUS[r.status].toLowerCase()}${r.loc ? ` · location ${r.loc === 'on' ? 'on' : r.loc === 'off' ? 'off' : 'not shared'}` : ''}</span></div>
+      <span class="pillx ${st[0]}">${st[1]}</span></header>
+    <div class="lc-prog"><div class="prog"><i style="width:${Math.min(100, pct)}%"></i>${r.planned ? `<i class="sk2" style="width:${Math.round(100 * r.skipped / r.planned)}%"></i>` : ''}</div>
+      <span><b>${r.covered}</b>${r.planned ? ` of ${r.planned} sites` : ` site${r.covered === 1 ? '' : 's'}`}${r.skipped ? ` · ${r.skipped} skipped` : ''} · target ${r.target}</span></div>
+    <dl class="lc-grid">
+      <div><dt>Since last visit</dt><dd>${sinceCell(r)}</dd></div>
+      <div><dt>Last visit</dt><dd>${r.lastVisitAt ? `${esc(r.lastClinic || 'Clinic')}<br><span class="muted small">${esc(r.lastArea || '')} · ${hm(r.lastVisitAt)}</span>` : '<span class="muted">None yet</span>'}</dd></div>
+      <div><dt>Day</dt><dd>${r.started ? `Started ${hm(r.startedAt)}<br><span class="muted small">${esc(r.areas.join(', ') || '')}</span>` : '<span class="muted">No plan today</span>'}</dd></div>
+      <div><dt>Between visits</dt><dd>${r.avgGapMin == null ? '<span class="muted">–</span>' : `${dur(r.avgGapMin)} avg<br><span class="muted small">longest ${dur(r.maxGapMin)}</span>`}</dd></div>
+    </dl>
+    <footer class="lc-foot"><span class="muted small">${r.onboarded ? `<b class="green">${r.onboarded} onboarded</b> · ` : ''}${r.interested ? `${r.interested} interested · ` : ''}${r.offsite ? `<span class="amber">${r.offsite} off-site</span>` : 'All at the clinic'}</span>
+      <span class="lc-acts">${r.covered ? `<button class="link" data-liveopen="${esc(r.phone)}" aria-expanded="${open}">${open ? 'Hide' : 'Timeline'}</button>` : ''}${r.planned ? '' : `<button class="btn light sm" data-liveplan="${esc(r.name)}">Plan today</button>`}</span></footer>
+    ${open ? `<ol class="lc-tl">${r.timeline.map((t) => `<li><span class="t">${hm(t.at)}</span><span><b>${esc(t.name || 'Clinic')}</b> <span class="muted small">${esc(t.area)}</span><br><span class="pillx ${t.outcome === 'onboarded' || t.outcome === 'interested' ? 'ok' : ''}">${esc(OUT_L[t.outcome] || t.outcome)}</span>${t.flagged ? ' <span class="pillx warn">Off-site</span>' : ''}${t.gapMin != null ? ` <span class="muted small">${dur(t.gapMin)} after the previous visit</span>` : ''}</span></li>`).join('')}</ol>` : ''}
+  </article>`;
+}
 function viewLive() {
   const L = S.live;
   if (!L) return '<div class="kpis wide">' + '<div class="kpi"><div class="sk" style="height:52px"></div></div>'.repeat(5) + '</div><section class="panel" style="margin-top:16px"><div class="sk" style="height:280px"></div></section>';
-  const t = L.totals;
+  const t = L.totals, rows = L.rows;
+  const anyPin = rows.some((r) => r.timeline.some((x) => x.lat != null));
   return `<div class="kpis wide">
-    <div class="kpi"><b>${fmt(t.online)}<small> / ${fmt(t.reps)}</small></b><span>Online now</span></div>
-    <div class="kpi"><b>${fmt(t.opened)}</b><span>Opened the app today</span></div>
-    <div class="kpi ${t.locOff ? 'warn' : ''}"><b>${fmt(t.locOff)}</b><span>Location off now</span></div>
-    <div class="kpi"><b>${fmt(t.started)}</b><span>Started their day</span></div>
-    <div class="kpi"><b>${fmt(t.visits)}</b><span>Visits today</span></div>
+    <div class="kpi"><b>${fmt(t.started)}<small> / ${fmt(t.reps)}</small></b><span>Reps out today</span></div>
+    <div class="kpi"><b>${fmt(t.visits)}${t.planned ? `<small> / ${fmt(t.planned)}</small>` : ''}</b><span>Sites covered${t.planned ? ' of planned' : ''}</span></div>
+    <div class="kpi"><b>${fmt(t.onboarded)}</b><span>Onboarded today</span></div>
+    <div class="kpi ${t.gap ? 'warn' : ''}"><b>${fmt(t.gap)}</b><span>No visit in 45+ min</span></div>
+    <div class="kpi ${t.offsite ? 'warn' : ''}"><b>${fmt(t.offsite)}</b><span>Off-site check-ins</span></div>
+    <div class="kpi"><b>${fmt(t.online)}</b><span>App open now</span></div>
   </div>
-  <section class="panel" style="margin-top:16px"><div class="phead"><div><h2>Team today</h2><div class="sub">Online means the app was open in the last 10 minutes, idle in the last hour. Location shows whether the phone shares it with the app; positions are only taken at check-in. Refreshes every minute.</div></div></div>
-    <div class="scroll"><table>
-    <tr><th>Rep</th><th>Status</th><th>Location</th><th>Last seen</th><th>First open</th><th>Day</th><th class="r">Visits</th><th>App</th></tr>
-    ${L.rows.map((r) => `<tr><td><b>${esc(r.name || 'Rep')}</b> <span class="muted">${esc(r.phone)}</span></td>
-      <td class="nowrap"><span class="dot ${r.status}"></span>${STATUS[r.status]}</td>
-      <td class="nowrap">${locCell(r)}</td>
-      <td class="nowrap">${ago(r.lastAt)}</td>
-      <td class="nowrap">${hm(r.firstAt)}${r.opens > 1 ? ` <span class="muted">· ${r.opens} opens</span>` : ''}</td>
-      <td>${r.started ? `Started ${hm(r.startedAt)}${r.areas.length ? ` <span class="muted">· ${esc(r.areas.join(', '))}</span>` : ''}` : '<span class="muted">Not started</span>'}</td>
-      <td class="r nowrap">${r.visits} <span class="muted">/ ${r.target}</span></td>
-      <td class="nowrap">${r.platform ? `${PLATFORM[r.platform] || r.platform}${r.version ? ` <span class="muted">v${esc(r.version)}</span>` : ''}${r.installed ? ' <span class="pillx">Home screen</span>' : ''}` : '<span class="muted">–</span>'}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">No field reps yet. Add them on the Team page.</td></tr>'}
-    </table></div></section>`;
+  <div class="phead live-head"><div class="sub">Every rep's day from their check-ins: sites covered against the plan, how long since the last visit, and the gaps in between. Refreshes every minute${L.at ? `, last at ${hm(L.at)}` : ''}. Positions come only from check-ins, never live tracking.</div>
+    <button class="btn light sm" data-act="livereload">Refresh</button></div>
+  <div class="lc-grid-wrap">${rows.map(liveCard).join('') || '<section class="panel"><p class="muted">No one in the field yet. Give a rep localities on the Team page, then plan their day on Beat plans.</p></section>'}</div>
+  ${anyPin ? `<section class="panel" style="margin-top:16px"><h2>Today's check-ins</h2><div class="sub">Each rep's visits in order, joined by a line. Off-site check-ins have an amber ring.</div><div id="livemap" class="lmap"></div>
+    <div class="legend">${rows.filter((r) => r.timeline.length).map((r) => `<span><i style="background:${REP_COL[rows.indexOf(r) % REP_COL.length]}"></i>${esc(r.name)}</span>`).join('')}</div></section>` : ''}`;
+}
+// Live hides rep ids, so "Plan today" opens Beat plans for today and picks the rep there by name.
+async function planFromLive(name) {
+  if (S.bp) { S.bp.day = istToday(); S.bp.board = null; S.bp.rep = ''; }
+  go('plans');
+  for (let i = 0; i < 40 && !(S.bp?.board?.reps); i++) await new Promise((r) => setTimeout(r, 150));
+  const r = (S.bp?.board?.reps || []).find((x) => x.name === name);
+  if (r) BP.click({ dataset: { bprep: r.id } }); else toast('Pick the rep on the left.');
+}
+let liveLayer = null;
+async function mountLiveMap() {
+  const el = document.getElementById('livemap'), L0 = S.live; if (!el || !L0) return;
+  let L; try { L = await leaflet(); } catch { el.innerHTML = '<p class="muted" style="padding:20px">The map could not load. Check your internet.</p>'; return; }
+  if (!document.body.contains(el)) return;
+  const map = makeMap(L, el, { zoom: 12 });
+  if (liveLayer) liveLayer.remove();
+  liveLayer = L.layerGroup().addTo(map);
+  const pts = [];
+  L0.rows.forEach((r, i) => {
+    const col = REP_COL[i % REP_COL.length], line = r.timeline.filter((x) => x.lat != null).map((x) => [x.lat, x.lng]);
+    if (line.length > 1) L.polyline(line, { color: col, weight: 3, opacity: .75 }).addTo(liveLayer);
+    r.timeline.forEach((x, k) => { if (x.lat == null) return; pts.push([x.lat, x.lng]);
+      L.circleMarker([x.lat, x.lng], { radius: k === r.timeline.length - 1 ? 9 : 6, color: x.flagged ? '#B39200' : '#fff', weight: x.flagged ? 3 : 2, fillColor: col, fillOpacity: 1 })
+        .bindTooltip(`${esc(r.name)} · ${hm(x.at)}<br>${esc(x.name)}${x.flagged ? '<br>Off-site' : ''}`).addTo(liveLayer); });
+  });
+  if (!el._fitted && pts.length) { map.fitBounds(pts, { padding: [30, 30], maxZoom: 15 }); el._fitted = 1; }
+  setTimeout(() => map.invalidateSize(), 0);
 }
 let liveTimer = null;
 async function loadLive() {
@@ -529,6 +578,7 @@ function render() {
   const nav = document.querySelector('.side-nav'); if (nav) nav.scrollTop = keep;
   if (S.tab === 'field') fillThumbs();
   if (S.tab === 'map') mountLeadMap();
+  if (S.tab === 'live') mountLiveMap();
   if (S.tab === 'plans') BP.mount();
   enhanceTables($('#app'), S.tab);
 }
@@ -591,11 +641,14 @@ async function loadTeam() { try { [S.reps, S.over] = await Promise.all([api('/ad
 const LOAD = { live: loadLive, leads: () => S.lp || loadLeads(), access: () => loadAccess(), calendar: () => S.reps || loadTeam(), plans: () => BP.load(), field: () => S.field || loadField(), invites: loadInvites, map: () => S.map || loadMap(), lab: () => S.lab || loadLab(), team: loadTeam };
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-tab],[data-metric],[data-area],[data-act],[data-ffilter],[data-photo],[data-bpday],[data-bprep],[data-bparea],[data-bpdel],[data-bpmove],[data-calday],[data-nav],[data-navsec],[data-actorreset],[data-accd],[data-accrm]'); if (!t) return;
+  const t = e.target.closest('[data-tab],[data-metric],[data-area],[data-act],[data-ffilter],[data-photo],[data-bpday],[data-bprep],[data-bparea],[data-bpdel],[data-bpmove],[data-calday],[data-nav],[data-navsec],[data-actorreset],[data-accd],[data-accrm],[data-liveopen],[data-liveplan]'); if (!t) return;
   if (BP.click(t)) return;
   if (t.dataset.calday) { const set = S.cal.days[t.dataset.calday], a = t.dataset.calarea; if (set.has(a)) set.delete(a); else if (set.size < 4) set.add(a); else toast('Up to 4 localities a day'); render(); return; }
   if (t.dataset.accd) { accOp({ op: 'decide', email: t.dataset.acce, d: t.dataset.accd }, t.dataset.accd === 'approve' ? 'Approved. They\'ve been emailed.' : 'Request rejected.'); return; }
   if (t.dataset.accrm) { if (S.accRm !== t.dataset.accrm) { S.accRm = t.dataset.accrm; render(); return; } accOp({ op: 'remove', email: t.dataset.accrm }, 'Removed.'); return; }
+  if (t.dataset.liveopen) { S.liveOpen = S.liveOpen === t.dataset.liveopen ? null : t.dataset.liveopen; render(); return; }
+  if (t.dataset.liveplan) { planFromLive(t.dataset.liveplan); return; }
+  if (t.dataset.act === 'livereload') { loadLive(); return; }
   if (t.dataset.act === 'calsave') { saveCalendar(); return; }
   if (t.dataset.act === 'calclear') { Object.values(S.cal.days).forEach((x) => x.clear()); render(); return; }
   if (t.dataset.act === 'funreload') { S.fun = null; render(); loadInvites(); return; }

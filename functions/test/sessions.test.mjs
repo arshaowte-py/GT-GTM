@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanPing, platformOfUa, mergeSession, statusOf, liveRows } from '../src/sessions.js';
+import { cleanPing, platformOfUa, mergeSession, statusOf, liveRows, visitStats } from '../src/sessions.js';
 import { createApp } from '../src/app.js';
 
 test('cleanPing keeps only known values and never a position', () => {
@@ -56,7 +56,7 @@ test('liveRows: field reps only, online first, totals', () => {
   assert.equal(out.rows[1].status, 'idle');
   assert.equal(out.rows[1].visits, 2);
   assert.equal(out.rows[1].target, 10);
-  assert.deepEqual(out.totals, { reps: 2, online: 1, opened: 2, locOff: 1, started: 1, visits: 2 });
+  assert.deepEqual(out.totals, { reps: 2, online: 1, opened: 2, locOff: 1, started: 1, visits: 2, planned: 0, onboarded: 0, offsite: 0, gap: 0, done: 0 });
 });
 
 test('API: a rep pings, an admin sees the Live row; reps cannot read Live', async () => {
@@ -88,4 +88,28 @@ test('API: a rep pings, an admin sees the Live row; reps cannot read Live', asyn
     assert.equal(l.body.rows[0].id, undefined);
     assert.equal(l.body.totals.locOff, 1);
   } finally { server.close(); }
+});
+
+test('field day: sites covered vs plan, minutes since the last visit, gaps between visits, status', () => {
+  const now = '2026-12-13T08:00:00Z';
+  const plan = { startedAt: '2026-12-13T03:30:00Z', stops: [{ state: 'visited' }, { state: 'visited' }, { state: 'skipped' }, { state: 'open' }, { state: 'open' }] };
+  const visits = [
+    { at: '2026-12-13T05:10:00Z', name: 'B Physio', area: 'Aundh', outcome: 'onboarded', lat: 18.56, lng: 73.81 },
+    { at: '2026-12-13T04:00:00Z', name: 'A Physio', area: 'Baner', outcome: 'met', flagged: true, lat: 18.55, lng: 73.78 },
+  ];
+  const s = visitStats(visits, plan, now);
+  assert.deepEqual([s.planned, s.covered, s.skipped, s.open, s.onboarded, s.offsite], [5, 2, 1, 2, 1, 1]);
+  assert.deepEqual([s.firstVisitAt, s.lastClinic, s.lastArea, s.sinceMin, s.sinceFrom], ['2026-12-13T04:00:00Z', 'B Physio', 'Aundh', 170, 'visit']);
+  assert.deepEqual(s.timeline.map((t) => [t.name, t.gapMin]), [['A Physio', null], ['B Physio', 70]]);
+  assert.deepEqual([s.avgGapMin, s.maxGapMin, s.fieldStatus], [70, 70, 'gap']);           // 170 min since the last visit, clinics still open
+  assert.equal(visitStats([{ at: '2026-12-13T07:40:00Z' }], plan, now).fieldStatus, 'moving');
+  assert.equal(visitStats([], { startedAt: '2026-12-13T07:30:00Z', stops: [{ state: 'open' }] }, now).sinceFrom, 'start');
+  assert.equal(visitStats([], null, now).fieldStatus, 'not_started');
+  assert.equal(visitStats([{ at: '2026-12-13T07:00:00Z' }], { stops: [{ state: 'visited' }] }, now).fieldStatus, 'done');
+});
+
+test('Live includes an admin who has a patch (a manager in the field), not one without', () => {
+  const reps = [{ id: 'a', name: 'Arsh', role: 'admin', localities: ['Baner'] }, { id: 'b', name: 'Boss', role: 'Admin' }];
+  const out = liveRows({ reps, sessions: [], plans: [], visits: [{ repId: 'a', at: '2026-12-13T05:00:00Z', name: 'X' }], now: '2026-12-13T06:00:00Z' });
+  assert.deepEqual(out.rows.map((r) => [r.name, r.covered, r.sinceMin]), [['Arsh', 1, 60]]);
 });

@@ -12,6 +12,7 @@ import { repGame, weeklyBoard, visitPoints } from './game.js';
 import { cleanCode, storeLinks, shortLink, inviteMessage, whatsappUrl, platformOf, landingHtml, CODE_RE, AUDIENCES, KINDS, INVITE_ID_RE, cleanName, inviteText, inviteWhatsapp, inviteTarget } from './invite.js';
 import { randomBytes } from 'node:crypto';
 import { distanceM, directionsUrl } from './geo.js';
+import { isField } from './people.js';
 import { cleanCalendar, areasFor, runAutoPlan, WEEKDAYS } from './autoplan.js';
 import { inviteFunnel, cleanInstallRows } from './funnel.js';
 import { cleanPing, platformOfUa, liveRows } from './sessions.js';
@@ -210,7 +211,7 @@ export function createApp({ store, requireUser, now = istNow }) {
   api.get('/rep/ranks', wrap(async (req, res) => {
     const today = istDay(now()), week = weekStart(now());
     const [reps, visits] = await Promise.all([store.reps(), store.visitsSince('2000-01-01')]);
-    const field = reps.filter((r) => r.active !== false && String(r.role || '').toLowerCase() !== 'admin');
+    const field = reps.filter(isField);
     const board = weeklyBoard(visits, field, { today, week });
     res.json({ week, board: board.map((r, i) => ({ rank: i + 1, name: r.name, points: r.week, level: r.level, streak: r.streak, me: r.id === req.user.id })) });
   }));
@@ -359,7 +360,7 @@ export function createApp({ store, requireUser, now = istNow }) {
   admin.get('/beat', wrap(async (req, res) => {
     const day = planDay(req.query.day);
     if (!day) return res.status(400).json({ error: 'invalid_day' });
-    const reps = (await store.reps()).filter((r) => r.active !== false && String(r.role || '').toLowerCase() !== 'admin');
+    const reps = (await store.reps()).filter(isField);
     const plans = await store.plansOn(day);
     const board = reps.map((r) => { const p = plans.find((x) => x.repId === r.id); return { id: r.id, name: r.name || maskPhone(r.id), localities: r.localities || [], calendar: areasFor(r, day), target: r.targets?.visitsPerDay || 15, plan: p ? { ...planSummary(p), assigned: !!p.assignedBy, auto: !!p.auto } : null }; })
       .sort((a, b) => a.name.localeCompare(b.name));

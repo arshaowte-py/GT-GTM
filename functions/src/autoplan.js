@@ -4,6 +4,7 @@
 import { buildBeat } from './beat.js';
 import { makePlan, takenByOthers, MAX_AREAS } from './dayplan.js';
 import { ZONES } from './sourcelab.js';
+import { isField } from './people.js';
 
 export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const ALL_AREAS = Object.values(ZONES.pune).flat();
@@ -34,7 +35,7 @@ export function areasFor(rep, day) {
   return l.length ? { areas: l, from: 'localities' } : { areas: [], from: null };
 }
 
-const fieldReps = (reps) => reps.filter((r) => r.active !== false && String(r.role || '').toLowerCase() !== 'admin')
+const fieldReps = (reps) => reps.filter(isField)
   .sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id)));
 
 /**

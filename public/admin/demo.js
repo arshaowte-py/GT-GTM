@@ -90,7 +90,22 @@ export async function demoApi(path, body) {
       { name: 'Imran Demo', phone: '••••••0931', status: 'idle', loc: 'on', locSince: m(120), offCount: 0, firstAt: m(130), lastAt: m(38), opens: 1, started: true, startedAt: m(118), areas: ['Kharadi', 'Viman Nagar'], visits: 5, target: 15, platform: 'iphone', version: '2.1', installed: true },
       { name: 'Meera Demo', phone: '••••••0077', status: 'offline', loc: null, locSince: null, offCount: 0, firstAt: null, lastAt: null, opens: 0, started: false, startedAt: null, areas: [], visits: 0, target: 15, platform: null, version: null, installed: false },
     ];
-    return { day: 'demo', at: m(0), totals: { reps: 4, online: 2, opened: 3, locOff: 1, started: 3, visits: 20 }, rows };
+    // Field day for each sample rep: made-up clinics around their localities.
+    const tl = (n, area, ll, startMin, gaps, outs) => { let t = startMin; return Array.from({ length: n }, (_, k) => { if (k) t -= gaps[k % gaps.length]; return { at: m(t), name: `Sample ${area} Physio ${k + 1}`, area, outcome: outs[k % outs.length], flagged: k === 2 && area === 'Kharadi', lat: ll[0] + (k - n / 2) * 0.004, lng: ll[1] + ((k % 3) - 1) * 0.004, gapMin: k ? gaps[k % gaps.length] : null }; }); };
+    const day = [
+      { tl: tl(6, 'Baner', [18.559, 73.786], 170, [24, 31, 18, 27], ['met', 'interested', 'met', 'onboarded']), planned: 18, skipped: 1, since: 9, fs: 'moving' },
+      { tl: tl(9, 'Kothrud', [18.507, 73.807], 150, [14, 19, 16], ['met', 'interested', 'revisit']), planned: 12, skipped: 2, since: 6, fs: 'moving' },
+      { tl: tl(5, 'Kharadi', [18.551, 73.941], 160, [21, 26], ['met', 'not_met', 'interested']), planned: 15, skipped: 0, since: 78, fs: 'gap' },
+      { tl: [], planned: 0, skipped: 0, since: null, fs: 'not_started' },
+    ];
+    rows.forEach((r, i) => { const d = day[i], tl2 = [...d.tl].sort((a, b) => a.at.localeCompare(b.at)), gaps = tl2.slice(1).map((x, k) => Math.round((Date.parse(x.at) - Date.parse(tl2[k].at)) / 6e4)), last = tl2.at(-1);
+      Object.assign(r, { planned: d.planned, skipped: d.skipped, open: Math.max(0, d.planned - tl2.length - d.skipped), covered: tl2.length, firstVisitAt: tl2[0]?.at || null, lastVisitAt: last?.at || null,
+        sinceMin: last ? Math.round((now - Date.parse(last.at)) / 6e4) : null, sinceFrom: last ? 'visit' : null, lastClinic: last?.name || '', lastArea: last?.area || '',
+        avgGapMin: gaps.length ? Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length) : null, maxGapMin: gaps.length ? Math.max(...gaps) : null,
+        onboarded: tl2.filter((x) => x.outcome === 'onboarded').length, interested: tl2.filter((x) => x.outcome === 'interested').length, offsite: tl2.filter((x) => x.flagged).length,
+        fieldStatus: d.fs, timeline: tl2.map((x, k) => ({ ...x, gapMin: k ? gaps[k - 1] : null })) });
+      if (d.fs === 'gap') r.sinceMin = Math.max(r.sinceMin, 78); });
+    return { day: 'demo', at: m(0), totals: { reps: 4, online: 2, opened: 3, locOff: 1, started: 3, visits: 20, planned: 45, onboarded: 1, offsite: 1, gap: 1, done: 0 }, rows };
   }
   if (path === '/admin/codes') return { set: body.codes.length, unknownPhone: [], invalidCode: [], duplicate: [] };
   return { ok: true };

@@ -5,7 +5,8 @@ import { buildBeat, inPatch, blockReason, placeOf, patchAreas, suggestAreas, nea
 import { validateVisit, buildVisit, contactIdOfStop, leaderboard, weekStart, OUTCOMES, TAGS, visitIdOf, photoPathOf } from './visits.js';
 import { makePlan, appendStops, markStop, takenByOthers, ownStops, stopsForRep, planSummary, validateStart, validateSkip, SKIP_REASONS } from './dayplan.js';
 import { areaCoverage, haveFor, scoutedForPlanner, leadMap } from './coverage.js';
-import { SOURCES, SEGMENTS, ZONES, quote, runSources, keyStatus, saveKey, usageNow, parseGoal, planGoal, DEFAULT_RATES } from './sourcelab.js';
+import { SOURCES, SEGMENTS, ZONES, quote, runSources, keyStatus, saveKey, usageNow, parseGoal, planGoal, DEFAULT_RATES, actorsNow, saveActor, scoutSteps, rawKeys, usageKey } from './sourcelab.js';
+import { enrichStats, runWebsiteEnrich, runFindSites, databarCheck } from './enrich.js';
 import { phoneId, maskPhone } from './phone.js';
 import { repGame, weeklyBoard, visitPoints } from './game.js';
 import { cleanCode, storeLinks, shortLink, inviteMessage, whatsappUrl, platformOf, landingHtml, CODE_RE, AUDIENCES, KINDS, INVITE_ID_RE, cleanName, inviteText, inviteWhatsapp, inviteTarget } from './invite.js';
@@ -438,8 +439,8 @@ export function createApp({ store, requireUser, now = istNow }) {
 
   lab.get('/', wrap(async (req, res) => {
     const env = store.labEnv();
-    const [keys, usage] = await Promise.all([keyStatus(env), usageNow(env)]);
-    res.json({ sources: SOURCES.map(({ unitsFor, ...s }) => ({ ...s, free: s.free === Infinity ? null : s.free })), segments: SEGMENTS, zones: ZONES, keys, usage, rates: DEFAULT_RATES });
+    const [keys, usage, actors] = await Promise.all([keyStatus(env), usageNow(env), actorsNow(env)]);
+    res.json({ sources: SOURCES.map(({ unitsFor, ...s }) => ({ ...s, free: s.free === Infinity ? null : s.free })), segments: SEGMENTS, zones: ZONES, keys, usage, actors, rates: DEFAULT_RATES });
   }));
 
   lab.post('/quote', wrap(async (req, res) => {
@@ -477,6 +478,44 @@ export function createApp({ store, requireUser, now = istNow }) {
     store.dropCache();
     res.json({ results: out.results.map(({ by, ...r }) => r), usage: out.usage });
   }));
+
+  // Auto-scout: the goal plan plus, for each picked locality, the cheapest source that can run now.
+  // Paid runs are only included up to capInr (₹). The browser then runs the steps one by one through /lab/run.
+  lab.post('/autoscout', wrap(async (req, res) => {
+    const text = String(req.body?.goal || '').slice(0, 200);
+    if (!text.trim()) return res.status(400).json({ error: 'invalid_goal' });
+    const capInr = Math.max(0, Math.min(50000, Math.round(Number(req.body?.capInr) || 0)));
+    const env = store.labEnv(), g = parseGoal(text);
+    const [contacts, runs, usage, keys] = await Promise.all([store.contacts(), store.runs(), usageNow(env), keyStatus(env)]);
+    const plan = planGoal(g, { have: haveFor(g, contacts), scouted: scoutedForPlanner(runs, now()) });
+    res.json({ plan, capInr, ...scoutSteps(plan, { usage, keys, capInr }) });
+  }));
+
+  // Enrichment: fill mobiles and emails from clinic websites, or find missing websites with SerpAPI.
+  lab.get('/enrich', wrap(async (req, res) => { res.json(enrichStats(await store.contacts(), now())); }));
+  lab.post('/enrich', wrap(async (req, res) => {
+    const { kind, area = '', limit = 20 } = req.body || {};
+    if (area && !Object.values(ZONES.pune).flat().includes(area)) return res.status(400).json({ error: 'invalid_area' });
+    const by = req.user.name || maskPhone(req.user.id), at = now();
+    if (kind === 'website') return res.json(await runWebsiteEnrich(store, { area, limit: Number(limit) || 20, now: at, by }));
+    if (kind === 'findsite') {
+      const env = store.labEnv(), keys = await rawKeys(env);
+      if (!keys.SERPAPI_KEY) return res.status(409).json({ error: 'key_missing' });
+      return res.json(await runFindSites(store, env, { area, limit: Number(limit) || 10, now: at, by, key: keys.SERPAPI_KEY, usageKey: usageKey() }));
+    }
+    res.status(400).json({ error: 'invalid_kind' });
+  }));
+
+  // Directory sources (Justdial, Practo) run a community Apify actor. An admin can swap the actor or its input.
+  lab.post('/actor', wrap(async (req, res) => {
+    const { source, actor, input, reset } = req.body || {};
+    try { await saveActor(store.labEnv(), String(source || ''), { actor, input, reset: !!reset }); }
+    catch (e) { return res.status(400).json({ error: e.message }); }
+    res.json({ actors: await actorsNow(store.labEnv()) });
+  }));
+
+  // Databar: check the key and show the balance. Enrichment runs come once a Databar enrichment is chosen.
+  lab.post('/databar', wrap(async (req, res) => { res.json(await databarCheck((await rawKeys(store.labEnv())).DATABAR_API_KEY)); }));
 
   lab.post('/key', wrap(async (req, res) => {
     const { name, value } = req.body || {};

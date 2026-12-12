@@ -37,6 +37,12 @@ Try the rep app without sign-in: serve `public/` and open `/rep/index.html?demo=
 - **Invites tab**: funnel per rep and per day (sent → opened → brochure → store tapped → installs → sign-ups), time to first open, and how many invites were sent right after a visit. Each tracked link keeps its first and last open time. Invites sent from the visit screen carry the clinic and visit.
 - **Installs and sign-ups** come from the Frido Care backend, pasted on the Invites tab as `code, YYYY-MM-DD, installs, sign-ups` (`POST /api/admin/installs`, saved in `gt_installs/{code}_{day}`). `GET /api/admin/funnel?from=&to=` (default the last 14 days, at most 90).
 
+## Source Lab: scouting engine (Phase 2)
+- **Sources:** OpenStreetMap, Google Places, Google Maps via Apify, SerpAPI Maps, and now **Justdial** and **Practo** through community Apify actors (billed from the Apify credit). Each directory's actor and input JSON can be changed under Connections, because community actors change; `{q} {city} {citylc} {area} {n}` are filled in per run, and output fields are read tolerantly. Defaults: `themineworks/justdial-business`, `crawlergang/practo-scraper`.
+- **Auto-scout:** type a goal, set "Spend up to (₹)", and Plan auto-scout picks the cheapest source per locality: free allowance first (Google Places, then SerpAPI), paid runs only within the budget. Paid plans need a second confirm. Runs stop once the goal's gap is found, then (optional) read the new clinics' websites. `POST /api/lab/autoscout { goal, capInr }`, then `/api/lab/run` per step.
+- **Enrich:** "Read clinic websites" fetches the home page plus a contact/about page of clinics with a website and no mobile, and adds mobiles, emails and WhatsApp numbers (unverified, with `source: website`). "Find websites with SerpAPI" runs one Google search per clinic with no website, skipping directories. Each clinic is rechecked at most every 30 days; DNC contacts and corporates are never touched. Logged in `runs` with `enrich: true` (does not count as scouting a locality). `GET/POST /api/lab/enrich { kind: website | findsite, area }`.
+- **Databar:** Check key shows the account and credit balance (`/v1/user/me`). Enrichment runs wait until a Databar enrichment is chosen (its REST API is async: run, then poll the task).
+
 ## Invite attribution
 - Play Store: the link carries `referrer=utm_source=gt_field&utm_medium=whatsapp&utm_campaign=CODE`.
 - App Store: the link carries `ct=CODE`. Apple only records it when the provider token `pt` is set: put it in `functions/src/invite.js` (`iosProviderToken`).

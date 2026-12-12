@@ -4,7 +4,7 @@ import { getStorage } from 'firebase-admin/storage';
 import { db, app, COL } from './db.js';
 import { kvFromFirestore } from './firestore-kv.js';
 
-const FIELDS = ['segment', 'org_name', 'name', 'address', 'city', 'area', 'zone', 'lat', 'lng', 'phones', 'dnc', 'status', 'branches'];
+const FIELDS = ['segment', 'org_name', 'name', 'address', 'city', 'area', 'zone', 'lat', 'lng', 'phones', 'dnc', 'status', 'branches', 'web', 'enriched_at', 'site_searched_at'];
 const CACHE_MS = 5 * 60 * 1000;
 // Sheet imports stored lat/lng as text. Read them as numbers so maps, routes and check-in distances work.
 const num = (v) => { const n = typeof v === 'number' ? v : parseFloat(String(v ?? '').trim()); return Number.isFinite(n) ? n : null; };
@@ -124,6 +124,20 @@ export function makeStore() {
     async saveSetting(name, data) { await db().collection(COL.gtSettings).doc(name).set(data, { merge: true }); },
     async invitesByRep(repId) { const s = await db().collection(COL.gtSends).where('repId', '==', repId).get(); return s.docs.map((d) => d.data()); },
     async invitesAll() { const s = await db().collection(COL.gtSends).orderBy('at', 'desc').limit(500).get(); return s.docs.map((d) => d.data()); },
+
+    // Source Lab enrichment: add what a clinic's website or a search turned up. Never removes or overwrites a number.
+    async enrichContact(id, { mobiles = [], emails = [], whatsapp = [], web = '', source, at, field, reached }) {
+      const ref = db().collection(COL.contacts).doc(id);
+      const patch = { [field]: at, updated_at: FieldValue.serverTimestamp() };
+      if (mobiles.length) patch.phones = FieldValue.arrayUnion(...mobiles.map((n) => ({ number: n, type: 'mobile', verified: false, source })));
+      if (emails.length) patch.emails = FieldValue.arrayUnion(...emails);
+      if (whatsapp.length) patch.whatsapp = FieldValue.arrayUnion(...whatsapp);
+      if (web) { patch.web = web; patch.web_source = source; }
+      if (reached === false) patch.web_unreachable_at = at;
+      if (mobiles.length) patch.sources = FieldValue.arrayUnion(`${source}#${at.slice(0, 10)}`);
+      await ref.set(patch, { merge: true });
+    },
+    async saveRun(log) { await db().collection(COL.runs).doc(log.runId).set(log); },
 
     async runs(limit = 300) {
       const s = await db().collection(COL.runs).orderBy('at', 'desc').limit(limit).get();

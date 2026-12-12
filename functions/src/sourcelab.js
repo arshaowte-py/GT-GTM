@@ -10,7 +10,7 @@ import { distanceM } from './geo.js';
 export const USD_INR = 88; // approximate, for display only
 const LEADS_DB = `https://firestore.googleapis.com/v1/projects/${LEADDB_PROJECT}/databases/leads/documents`;
 const KEYS_KV = 'sourcelab:keys';
-const usageKey = (d = new Date()) => 'sourcelab:usage:' + d.toISOString().slice(0, 7);
+export const usageKey = (d = new Date()) => 'sourcelab:usage:' + d.toISOString().slice(0, 7);
 
 export const SEGMENTS = {
   clinic: { name: 'Physio clinics', q: 'physiotherapy clinic', seg: 'physio_org', osm: ['["healthcare"="physiotherapist"]', '["healthcare:speciality"~"physiotherapy"]'] },
@@ -44,7 +44,51 @@ export const SOURCES = [
     unitsFor: (n) => n, note: '$5 free credit a month (≈1,250 places), then $4 per 1,000 (Compass Google Maps Scraper). Against Google\'s terms.' },
   { id: 'serpapi', tab: 'SerpAPI Maps', name: 'SerpAPI (Google Maps results)', segs: ['clinic', 'corporate'], key: 'SERPAPI_KEY', unit: 'search (20 places)', free: 250, usd: 0.025,
     unitsFor: (n) => Math.ceil(n / 20), note: '250 searches free a month, then $25 per 1,000.' },
+  // GT-GTM Phase 2: directories through community Apify actors. Each actor has its own input and output, so the
+  // actor id and input are editable in Source Lab → Connections, and output fields are read tolerantly.
+  // Billed from the same Apify credit as "Google Maps via Apify", so no free allowance is counted here.
+  { id: 'justdial', tab: 'Justdial', name: 'Justdial via Apify', segs: ['clinic', 'corporate'], key: 'APIFY_TOKEN', unit: 'listing', free: 0, usd: 0.003,
+    unitsFor: (n) => n, note: 'Directory listings with phones. About $2–3 per 1,000 (community actor, check its price on Apify). Against Justdial\'s terms.' },
+  { id: 'practo', tab: 'Practo', name: 'Practo via Apify', segs: ['clinic'], key: 'APIFY_TOKEN', unit: 'doctor', free: 0, usd: 0.004,
+    unitsFor: (n) => n, note: 'Physiotherapists and their clinics. About $3–5 per 1,000 (community actor). Practo phones are often booking numbers. Against Practo\'s terms.' },
 ];
+
+// Default actors and inputs for the directory sources. {q} {city} {area} {n} are filled in per run.
+export const DIRECTORY_DEFAULTS = {
+  justdial: { actor: 'themineworks/justdial-business', input: { searchQuery: '{q}', city: '{city}', maxResults: '{n}' } },
+  practo: { actor: 'crawlergang/practo-scraper', input: { city: '{citylc}', specialty: 'physiotherapist', maxItems: '{n}' } },
+};
+const DIR_Q = { clinic: 'Physiotherapists', corporate: 'IT Companies' };
+export const ACTORS_KV = 'sourcelab:actors';
+export const ACTOR_RE = /^[A-Za-z0-9_.-]{2,60}[/~][A-Za-z0-9_.-]{2,80}$/;
+/** Fill {q} {city} {citylc} {area} {n} into an actor input. Numbers stay numbers. */
+export function fillInput(tpl, v) {
+  const one = (x) => {
+    if (typeof x === 'string') {
+      const whole = x.match(/^\{(\w+)\}$/);
+      if (whole && whole[1] === 'n') return v.n;
+      return x.replace(/\{(\w+)\}/g, (_, k) => (v[k] ?? ''));
+    }
+    if (Array.isArray(x)) return x.map(one);
+    if (x && typeof x === 'object') return Object.fromEntries(Object.entries(x).map(([k, y]) => [k, one(y)]));
+    return x;
+  };
+  return one(tpl);
+}
+const pick = (...xs) => xs.find((x) => x !== undefined && x !== null && String(x).trim() !== '');
+const num = (x) => { const n = typeof x === 'number' ? x : parseFloat(x); return Number.isFinite(n) ? n : undefined; };
+/** One row from whatever a directory actor returns. Clinic name is preferred over the doctor's name. */
+export function mapDirectoryItem(x, city, src) {
+  const clinic = x.clinic && typeof x.clinic === 'object' ? x.clinic : {};
+  const phones = Array.isArray(x.phones) ? x.phones : Array.isArray(x.phoneNumbers) ? x.phoneNumbers : [];
+  const name = String(pick(x.clinicName, clinic.name, x.practiceName, x.businessName, x.name, x.title, x.doctorName) || '').trim();
+  const phone = String(pick(x.phone, x.phoneNumber, x.mobile, x.mobileNumber, x.contactNumber, x.telephone, clinic.phone, phones[0]?.number ?? phones[0]) || '');
+  const address = String(pick(x.address, x.fullAddress, x.clinicAddress, clinic.address, [x.locality, x.area].filter(Boolean).join(', ')) || '');
+  const lat = num(pick(x.latitude, x.lat, x.location?.lat, x.location?.latitude, x.coordinates?.lat, x.coordinates?.latitude, clinic.latitude));
+  const lng = num(pick(x.longitude, x.lng, x.lon, x.location?.lng, x.location?.longitude, x.coordinates?.lng, x.coordinates?.longitude, clinic.longitude));
+  const ref = src + ':' + String(pick(x.id, x.listingId, x.profileUrl, x.url, x.listingUrl, name + '|' + address)).slice(0, 200);
+  return { org_name: name, phone, website: String(pick(x.website, x.websiteUrl, x.site) || ''), address, city, lat, lng, ref };
+}
 
 // ---------- quote ----------
 export function quote({ seg, city, n }, usage = {}) {
@@ -129,7 +173,20 @@ async function fromSerpapi({ seg, city, n, area }, keys) {
   }
   return { rows: rows.slice(0, n), units };
 }
-const FETCH = { osm: fromOsm, gplaces: fromGplaces, apify: fromApify, serpapi: fromSerpapi };
+async function fromDirectory(src, { seg, city, n, area }, keys, actors = {}) {
+  const cfg = { ...DIRECTORY_DEFAULTS[src], ...(actors[src] || {}) };
+  const input = fillInput(cfg.input, { q: DIR_Q[seg] + (area ? ' in ' + area : ''), city, citylc: String(city).toLowerCase(), area, n: Math.min(n, 120) });
+  const u = `https://api.apify.com/v2/acts/${cfg.actor.replace('/', '~')}/run-sync-get-dataset-items?token=${encodeURIComponent(keys.APIFY_TOKEN)}&timeout=45&memory=1024`;
+  const r = await fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) });
+  if (!r.ok) throw new Error(`${src} (${cfg.actor}) ${r.status}: ` + (await r.text()).slice(0, 160));
+  const items = await r.json();
+  if (!Array.isArray(items)) throw new Error(`${src}: the actor did not return a list`);
+  const rows = items.map((x) => mapDirectoryItem(x, city, src)).filter((x) => x.org_name);
+  if (area) for (const x of rows) if (!localityOf(x.address, city)) x.address = x.address ? `${x.address}, ${area}` : area;
+  return { rows: rows.slice(0, n), units: items.length };
+}
+const FETCH = { osm: fromOsm, gplaces: fromGplaces, apify: fromApify, serpapi: fromSerpapi,
+  justdial: (a, k, act) => fromDirectory('justdial', a, k, act), practo: (a, k, act) => fromDirectory('practo', a, k, act) };
 
 // ---------- Firestore (leads database) ----------
 const fv = (v) => v === null || v === undefined ? { nullValue: null } : typeof v === 'boolean' ? { booleanValue: v } : typeof v === 'number' ? { doubleValue: v }
@@ -192,6 +249,7 @@ export async function runSources(env, { seg, city, n, sources, area = '' }, by) 
   if (!SEGMENTS[seg]) throw new Error('Unknown segment'); city = String(city || '').trim(); n = Math.max(1, Math.min(Number(n) || 50, 300));
   if (!city) throw new Error('Add a city');
   const keys = (await env.DASH_KV.get(KEYS_KV, 'json')) || {};
+  const actors = (await env.DASH_KV.get(ACTORS_KV, 'json')) || {};
   const usage = (await env.DASH_KV.get(usageKey(), 'json')) || {};
   const token = await gtoken(); const now = new Date().toISOString(); const results = [];
   for (const id of sources) {
@@ -202,7 +260,7 @@ export async function runSources(env, { seg, city, n, sources, area = '' }, by) 
     try {
       if (s.key && !keys[s.key]) throw new Error(`Add the ${s.key} key in Source keys first`);
       const q = quote({ seg, city, n }, usage).find((x) => x.id === id);
-      const { rows: raw, units } = await FETCH[id]({ seg, city, n, area }, keys);
+      const { rows: raw, units } = await FETCH[id]({ seg, city, n, area }, keys, actors);
       const rows = raw.map((r) => ({ ...r, area: area || '' }));
       const ids = [...new Set(rows.map(docIdOf))];
       const existing = await fsExisting(token, ids);
@@ -227,7 +285,8 @@ export function parseGoal(text) {
   const t = String(text || '').toLowerCase();
   const n = Number((t.match(/\d+/) || [])[0] || 50);
   const seg = /corporate|compan|office|hr\b|ewa/.test(t) ? 'corporate' : 'clinic';
-  const city = Object.keys(ZONES).find((c) => t.includes(c)) || (t.match(/in ([a-z ]+?)(?: this| today| by|$)/) || [])[1]?.trim() || 'pune';
+  // A named locality settles the city ("in Baner" is Pune).
+  const city = Object.keys(ZONES).find((c) => t.includes(c)) || Object.entries(ZONES).find(([, z]) => Object.values(z).flat().some((a) => t.includes(a.toLowerCase())))?.[0] || (t.match(/in ([a-z ]+?)(?: this| today| by|$)/) || [])[1]?.trim() || 'pune';
   const z = ZONES[city] || {};
   const zone = Object.keys(z).find((k) => new RegExp('\\b' + k.toLowerCase() + '\\b').test(t)) || '';
   const area = Object.values(z).flat().find((a) => t.includes(a.toLowerCase())) || '';
@@ -268,3 +327,48 @@ export async function saveKey(env, name, value) {
   await env.DASH_KV.put(KEYS_KV, JSON.stringify(keys));
 }
 export async function usageNow(env) { return (await env.DASH_KV.get(usageKey(), 'json')) || {}; }
+
+// ---------- GT-GTM Phase 2: directory actors, auto-scout ----------
+export async function actorsNow(env) {
+  const a = (await env.DASH_KV.get(ACTORS_KV, 'json')) || {};
+  return Object.fromEntries(Object.keys(DIRECTORY_DEFAULTS).map((k) => [k, { ...DIRECTORY_DEFAULTS[k], ...(a[k] || {}), custom: !!a[k] }]));
+}
+/** Change the actor or its input for a directory source. reset=true goes back to the default. */
+export async function saveActor(env, source, { actor, input, reset } = {}) {
+  if (!DIRECTORY_DEFAULTS[source]) throw new Error('unknown_source');
+  const a = (await env.DASH_KV.get(ACTORS_KV, 'json')) || {};
+  if (reset) delete a[source];
+  else {
+    if (!ACTOR_RE.test(String(actor || ''))) throw new Error('invalid_actor');
+    if (!input || typeof input !== 'object' || Array.isArray(input) || JSON.stringify(input).length > 2000) throw new Error('invalid_input');
+    a[source] = { actor: String(actor), input };
+  }
+  await env.DASH_KV.put(ACTORS_KV, JSON.stringify(a));
+}
+
+export const PLACES_PER_AREA = 60;
+/**
+ * Auto-scout: for each locality the goal planner picked, the cheapest source that can run now.
+ * Free allowance is spent first (Google Places, then SerpAPI); paid runs only fit inside capInr.
+ * Returns { steps: [{ area, source, name, units, inr, paid }], skipped: [{ area, why }], inr }.
+ */
+export function scoutSteps(plan, { usage = {}, keys = {}, capInr = 0, n = PLACES_PER_AREA, order = ['gplaces', 'serpapi', 'apify', 'justdial'] } = {}) {
+  const left = { ...usage }, steps = [], skipped = []; let spent = 0;
+  for (const area of plan.pick || []) {
+    let best = null;
+    for (const id of order) {
+      const s = SOURCES.find((x) => x.id === id);
+      if (!s || !s.segs.includes(plan.seg) || (s.key && !keys[s.key])) continue;
+      const units = s.unitsFor(n), free = s.free === Infinity ? Infinity : Math.max(0, s.free - (left[id] || 0));
+      const usd = Math.max(0, units - (free === Infinity ? units : free)) * s.usd, inr = Math.round(usd * USD_INR);
+      if (!best || inr < best.inr) best = { area, source: id, name: s.name, units, inr, paid: inr > 0 };
+      if (inr === 0) break;
+    }
+    if (!best) { skipped.push({ area, why: 'no_source' }); continue; }
+    if (best.paid && spent + best.inr > capInr) { skipped.push({ area, why: 'over_cap', inr: best.inr }); continue; }
+    spent += best.inr; left[best.source] = (left[best.source] || 0) + best.units; steps.push(best);
+  }
+  return { steps, skipped, inr: spent };
+}
+/** Server-side only: the stored keys in full (never sent to a browser). */
+export async function rawKeys(env) { return (await env.DASH_KV.get(KEYS_KV, 'json')) || {}; }

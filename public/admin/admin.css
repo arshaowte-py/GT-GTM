@@ -409,3 +409,13 @@ th:empty::after{content:none}
   .kpis.wide{grid-template-columns:repeat(2,1fr)}
 }
 @media (max-width:599px){.strip{position:static}.strip-m{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s8) var(--s16)}}
+/* Source Lab Phase 2 */
+.auto{margin-top:var(--s16);padding-top:var(--s16);border-top:1px solid var(--stroke-use2)}
+.auto .goal{align-items:end}
+.capin{height:36px;width:140px;border:1px solid var(--stroke-use1);border-radius:var(--r8);padding:0 var(--s10);background:var(--bg-primary);font-size:13px}
+.actor{font-size:12px;color:var(--text-secondary)}
+.actor summary{cursor:pointer;padding:var(--s4) 0}
+.actor summary b{color:var(--text-primary);font-weight:500}
+.actor textarea.bulk{min-height:80px;font-size:12px}
+.conn .keyrow small{align-self:center;font-size:12px;color:var(--text-secondary)}
+.panel .phead+.kpis{margin-top:var(--s12)}

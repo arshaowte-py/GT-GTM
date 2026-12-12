@@ -16,7 +16,18 @@ export async function demoApi(path, body) {
     { id: 'gplaces', name: 'Google Maps (official API)', key: null, unit: 'requests', free: 1000, note: 'Phone and website. 1,000 requests free a month, then $35 per 1,000.' },
     { id: 'apify', name: 'Google Maps via Apify', key: 'APIFY_TOKEN', unit: 'places', free: 1250, note: 'About 1,250 places free a month, then $4 per 1,000. Against Google\'s terms.' },
     { id: 'serpapi', name: 'SerpAPI (Google Maps results)', key: 'SERPAPI_KEY', unit: 'searches', free: 250, note: '250 searches free a month, then $25 per 1,000.' },
-    { id: 'osm', name: 'OpenStreetMap', key: null, unit: 'query', free: null, note: 'Free, no key. Public servers often refuse busy networks.' }], keys, usage: { gplaces: 86, apify: 120 }, zones: { pune: ZONES } };
+    { id: 'osm', name: 'OpenStreetMap', key: null, unit: 'query', free: null, note: 'Free, no key. Public servers often refuse busy networks.' },
+    { id: 'justdial', name: 'Justdial via Apify', key: 'APIFY_TOKEN', unit: 'listing', free: 0, note: 'Directory listings with phones. About $2–3 per 1,000 (community actor). Against Justdial\'s terms.' },
+    { id: 'practo', name: 'Practo via Apify', key: 'APIFY_TOKEN', unit: 'doctor', free: 0, note: 'Physiotherapists and their clinics. About $3–5 per 1,000 (community actor). Against Practo\'s terms.' }],
+    keys, usage: { gplaces: 86, apify: 120 }, zones: { pune: ZONES },
+    actors: { justdial: { actor: 'themineworks/justdial-business', input: { searchQuery: '{q}', city: '{city}', maxResults: '{n}' }, custom: false }, practo: { actor: 'crawlergang/practo-scraper', input: { city: '{citylc}', specialty: 'physiotherapist', maxItems: '{n}' }, custom: false } } };
+  if (path === '/lab/enrich' && !body) return { clinics: 1840, noMobile: 412, website: 138, findsite: 221, enriched: 96 };
+  if (path === '/lab/enrich') return body.kind === 'website' ? { checked: 20, reached: 18, gotMobile: 7, gotEmail: 9, pages: 31 } : { checked: 10, searches: 10, sites: 6 };
+  if (path === '/lab/autoscout') { const pick = ZONES.West.slice(0, 5); return { plan: { goal: 100, seg: 'clinic', city: 'Pune', zone: 'West', rate: 0.06, need: 1667, have: 612, gap: 1055, pick, requests: 15, quoteNote: 'Google Maps: about 15 requests (≈225 places)', usdIfPaid: 0.53, warn: '' },
+    capInr: body.capInr, inr: body.capInr >= 200 ? 168 : 0, steps: pick.slice(0, body.capInr >= 200 ? 5 : 3).map((area, i) => ({ area, source: i < 3 ? 'gplaces' : 'justdial', name: i < 3 ? 'Google Maps (official API)' : 'Justdial via Apify', units: i < 3 ? 3 : 60, inr: i < 3 ? 0 : 84, paid: i >= 3 })),
+    skipped: body.capInr >= 200 ? [] : pick.slice(3).map((area) => ({ area, why: 'over_cap', inr: 84 })) }; }
+  if (path === '/lab/actor') return { actors: { justdial: { actor: body.actor || 'themineworks/justdial-business', input: body.input || {}, custom: !body.reset }, practo: { actor: 'crawlergang/practo-scraper', input: {}, custom: false } } };
+  if (path === '/lab/databar') return { ok: false, error: 'no_key' };
   if (path === '/lab/key') { keys[body.name] = '••••' + String(body.value).slice(-4); return { keys }; }
   if (path === '/lab/areas') return { areas: areas.map((a, i) => ({ area: a.area, zone: a.zone, contacts: a.contacts, uncalledMobiles: a.uncalled, lastScouted: i % 4 === 0 ? 'x' : null, ageDays: i % 4 === 0 ? 3 + i : null, recent: i % 4 === 0 })).sort((x, y) => Object.keys(ZONES).indexOf(x.zone) - Object.keys(ZONES).indexOf(y.zone)) };
   if (path === '/lab/runs') return { runs: [{ at: '2026-12-12T01:10', name: 'Google Maps (official API)', city: 'Pune', area: 'Baner', ok: true, found: 58, mobile: 51, new: 22, inr: 0 }, { at: '2026-12-11T22:40', name: 'Google Maps (official API)', city: 'Pune', area: '', ok: true, found: 94, mobile: 90, new: 14, inr: 0 }, { at: '2026-12-11T21:05', name: 'OpenStreetMap', city: 'Pune', area: '', ok: false, error: 'OpenStreetMap servers refused the query.' }] };

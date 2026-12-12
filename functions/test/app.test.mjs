@@ -13,6 +13,8 @@ const contacts = [
   { id: '919822222222', segment: 'physio_org', org_name: 'Kothrud Physio', address: 'Kothrud, Pune', city: 'Pune', lat: 18.507, lng: 73.807, phones: [{ number: '+919822222222', type: 'mobile' }], status: 'Yet to call', dnc: false },
   { id: '919833333333', segment: 'physio_org', org_name: 'DNC Physio', address: 'Baner, Pune', city: 'Pune', lat: 18.56, lng: 73.786, phones: [{ number: '+919833333333', type: 'mobile' }], status: 'Yet to call', dnc: true },
 ];
+const labStore = new Map();
+const labKV = { get: async (k, t) => (labStore.has(k) ? (t === 'json' ? JSON.parse(labStore.get(k)) : labStore.get(k)) : null), put: async (k, v) => { labStore.set(k, v); }, delete: async (k) => { labStore.delete(k); } };
 const visits = [], saved = [], opens = {}, sends = {}, plans = {}, photos = {};
 const JPG = 'data:image/jpeg;base64,' + Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(3000, 1)]).toString('base64');
 const proof = (o = {}) => ({ note: 'Met the physio at the desk', photo: { data: JPG, takenAt: Date.parse('2026-12-12T05:59:00Z') }, ...o });
@@ -32,7 +34,7 @@ const store = {
   inviteStats: async (c) => opens[c] || null, logInviteOpen: async (c, pf) => { opens[c] = opens[c] || { total: 0 }; opens[c].total++; opens[c][pf] = (opens[c][pf] || 0) + 1; },
   createInvite: async (i) => { sends[i.id] = i; }, getInvite: async (id) => sends[id] || null, logInviteClick: async (id, k) => { sends[id].clicks[k] = (sends[id].clicks[k] || 0) + 1; },
   invitesByRep: async (r) => Object.values(sends).filter((i) => i.repId === r), invitesAll: async () => Object.values(sends),
-  labEnv: () => ({ DASH_KV: { get: async () => null, put: async () => {}, delete: async () => {} } }),
+  labEnv: () => ({ DASH_KV: labKV }),
 };
 const settings = {}, installRows = {};
 Object.assign(store, {
@@ -246,4 +248,22 @@ test('invite funnel: invites sent from a visit are linked to it; installs by cod
   const asha = f.byRep.find((x) => x.name === 'Asha');
   assert.deepEqual([asha.sent, asha.installs, asha.repId], [3, 3, undefined]);
   assert.ok(!/91\d{10}/.test(JSON.stringify(f)));
+});
+
+test('Source Lab Phase 2: auto-scout steps, enrichment counts, actor settings, Databar without a key; admins only', async () => {
+  assert.equal((await call(REP, '/lab/autoscout', { goal: 'x' })).status, 403);
+  const a = await call(ADMIN, '/lab/autoscout', { goal: 'Onboard 20 physio clinics in Baner', capInr: 0 });
+  assert.equal(a.status, 200); assert.deepEqual(a.body.plan.pick, ['Baner']); assert.deepEqual(a.body.steps.map((s) => s.source), ['gplaces']); assert.equal(a.body.inr, 0);
+  assert.equal((await call(ADMIN, '/lab/autoscout', {})).status, 400);
+  const e = await call(ADMIN, '/lab/enrich');
+  assert.equal(e.status, 200); assert.ok('website' in e.body && 'findsite' in e.body);
+  assert.equal((await call(ADMIN, '/lab/enrich', { kind: 'nope' })).status, 400);
+  assert.equal((await call(ADMIN, '/lab/enrich', { kind: 'website', area: 'Mars' })).status, 400);
+  assert.equal((await call(ADMIN, '/lab/enrich', { kind: 'findsite' })).status, 409);           // no SerpAPI key
+  assert.equal((await call(ADMIN, '/lab/actor', { source: 'justdial', actor: 'bad' })).status, 400);
+  const ac = await call(ADMIN, '/lab/actor', { source: 'practo', actor: 'me/practo-x', input: { city: '{citylc}' } });
+  assert.equal(ac.status, 200); assert.equal(ac.body.actors.practo.actor, 'me/practo-x');
+  assert.deepEqual((await call(ADMIN, '/lab/databar', {})).body, { ok: false, error: 'no_key' });
+  const lab = await call(ADMIN, '/lab');
+  assert.ok(lab.body.sources.some((s) => s.id === 'justdial') && lab.body.actors.justdial.actor);
 });

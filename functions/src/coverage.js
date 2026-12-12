@@ -12,7 +12,7 @@ const SEG_GROUP = { clinic: ['physio_org', 'physio_network'], corporate: ['corpo
 export function scoutedMap(runs) {
   const out = {};
   for (const r of runs) {
-    if (!r.ok || !r.area) continue;
+    if (!r.ok || !r.area || r.enrich) continue; // enrichment runs don't scout a locality
     if (!out[r.area] || String(r.at) > out[r.area]) out[r.area] = String(r.at);
   }
   return out;
@@ -37,7 +37,7 @@ export function haveFor(goal, contacts) {
 export function areaCoverage(runs, contacts, { city = 'Pune', now = new Date().toISOString() } = {}) {
   const scouted = scoutedMap(runs);
   const runsBy = {};
-  for (const r of runs) if (r.ok && r.area) {
+  for (const r of runs) if (r.ok && r.area && !r.enrich) {
     const a = (runsBy[r.area] = runsBy[r.area] || { runs: 0, found: 0, new: 0 });
     a.runs++; a.found += Number(r.found) || 0; a.new += Number(r.new) || 0;
   }

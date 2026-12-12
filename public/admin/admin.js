@@ -152,7 +152,7 @@ function viewMap() {
 
 // ---------- Source Lab ----------
 const EXTRA = [
-  { id: 'databar', name: 'Databar', key: 'DATABAR_API_KEY', note: 'Paid enrichment for corporates and decision makers. Key slot ready; runs are not wired yet.' },
+  { id: 'databar', name: 'Databar', key: 'DATABAR_API_KEY', note: 'Paid enrichment for corporates and decision makers. Check the key here; enrichment runs come once a Databar enrichment is chosen.', check: true },
   { id: 'apollo', name: 'Apollo', note: 'Not connected. 5 mobile credits a month free.', off: true },
   { id: 'easyleadz', name: 'EasyLeadz', note: 'Not connected. About ₹17–22 per mobile.', off: true },
 ];
@@ -162,7 +162,41 @@ function connCard(s, lab) {
   return `<div class="conn"><div class="conn-top"><b>${esc(s.name)}</b><span class="pillx ${status[1]}">${esc(status[0])}</span></div>
     <small>${esc(s.note || '')}</small>
     ${s.free ? `<div class="use" title="Free allowance used this month"><i style="width:${Math.min(100, 100 * used / s.free)}%"></i></div><small>${fmt(used)} of ${fmt(s.free)} free ${esc(s.unit || 'units')} used this month</small>` : ''}
-    ${s.key ? `<form class="keyrow" data-key="${esc(s.key)}"><input type="password" autocomplete="off" placeholder="${keySet ? 'Replace key' : 'Paste key'}" aria-label="${esc(s.name)} key"><button class="btn dark sm">Save</button></form>` : ''}</div>`;
+    ${lab.actors?.[s.id] ? actorBox(s.id, lab.actors[s.id]) : ''}
+    ${s.check ? `<div class="keyrow"><button class="btn light sm" data-act="dbcheck" ${keySet ? '' : 'disabled'}>Check key</button><small>${esc(S.dbcheck || '')}</small></div>` : ''}
+    ${s.key && lab.actors?.[s.id] ? '<small>Uses the Apify key above.</small>' : ''}
+    ${s.key && !lab.actors?.[s.id] ? `<form class="keyrow" data-key="${esc(s.key)}"><input type="password" autocomplete="off" placeholder="${keySet ? 'Replace key' : 'Paste key'}" aria-label="${esc(s.name)} key"><button class="btn dark sm">Save</button></form>` : ''}</div>`;
+}
+function actorBox(id, a) {
+  return `<details class="actor"><summary>Apify actor: <b>${esc(a.actor)}</b>${a.custom ? ' <span class="pillx">Custom</span>' : ''}</summary>
+    <form data-actor="${esc(id)}"><label class="field"><span>Actor (owner/name)</span><div class="input"><input name="actor" value="${esc(a.actor)}" autocomplete="off"></div></label>
+    <label class="field"><span>Input JSON. {q} {city} {citylc} {area} {n} are filled in per run.</span><textarea class="bulk" name="input" spellcheck="false">${esc(JSON.stringify(a.input, null, 1))}</textarea></label>
+    <div class="keyrow"><button class="btn dark sm">Save actor</button>${a.custom ? `<button class="btn light sm" type="button" data-actorreset="${esc(id)}">Back to default</button>` : ''}</div></form></details>`;
+}
+function viewEnrich() {
+  const e = S.enrich, areas = (S.areas || []).map((a) => a.area);
+  if (!e) return '<section class="panel"><h2>Enrich</h2><div class="sk" style="height:120px"></div></section>';
+  return `<section class="panel"><div class="phead"><div><h2>Enrich</h2><div class="sub">Fill in mobiles for clinics already in the database. Reading websites is free; finding a website uses one SerpAPI search per clinic. New numbers are saved unverified, with where they came from. Do-not-contact clinics are skipped.</div></div>
+      <label class="pick"><span>Locality</span><select data-enarea><option value="">All of Pune</option>${areas.map((a) => `<option ${S.enArea === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label></div>
+    <div class="kpis"><div class="kpi"><b>${fmt(e.clinics)}</b><span>Physio clinics</span></div><div class="kpi"><b>${fmt(e.noMobile)}</b><span>No mobile yet</span></div>
+      <div class="kpi"><b>${fmt(e.website)}</b><span>Have a website to read</span></div><div class="kpi"><b>${fmt(e.findsite)}</b><span>No website on file</span></div><div class="kpi"><b>${fmt(e.enriched)}</b><span>Websites read so far</span></div></div>
+    <div class="keyrow" style="margin-top:16px;flex-wrap:wrap">
+      <button class="btn dark sm" data-act="enweb" ${S.busy || !e.website ? 'disabled' : ''}>Read clinic websites</button>
+      <button class="btn light sm" data-act="enfind" ${S.busy || !e.findsite || !S.lab?.keys?.SERPAPI_KEY ? 'disabled' : ''}>Find websites with SerpAPI</button>
+      ${S.busy === 'enrich' ? '<button class="btn light sm" data-act="enstop">Stop</button>' : ''}
+      ${S.lab?.keys?.SERPAPI_KEY ? '' : '<small class="muted">Add a SerpAPI key below to find websites.</small>'}</div>
+    ${S.enLog ? `<div class="log">${esc(S.enLog)}</div>` : ''}</section>`;
+}
+function viewAuto(p) {
+  const a = S.auto && S.auto.goal === S.goalText ? S.auto : null;
+  return `<div class="auto"><form class="goal" id="autoform"><label class="pick"><span>Spend up to (₹)</span><input name="cap" type="number" min="0" max="50000" step="50" value="${esc(S.capInr ?? 0)}" class="capin"></label>
+      <button class="btn light sm" ${S.busy ? 'disabled' : ''}>Plan auto-scout</button></form>
+    ${a ? `<div class="scroll" style="margin-top:12px"><table class="plain"><tr><th>Locality</th><th>Source</th><th class="r">Places</th><th class="r">Cost</th></tr>
+      ${a.steps.map((x) => `<tr><td>${esc(x.area)}</td><td>${esc(x.name)}</td><td class="r">~60</td><td class="r">${x.inr ? '₹' + fmt(x.inr) : 'Free'}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Nothing can run within this budget.</td></tr>'}</table></div>
+      ${a.skipped.length ? `<div class="note-line">${a.skipped.length} localit${a.skipped.length > 1 ? 'ies' : 'y'} left out: ${esc(a.skipped.map((x) => x.area + (x.why === 'over_cap' ? ` (₹${fmt(x.inr)}, over budget)` : ' (no source with a key)')).join(', '))}</div>` : ''}
+      ${a.steps.length ? `<label class="bp-tog" style="margin-top:12px"><input type="checkbox" id="autoenrich" ${S.autoEnrich !== false ? 'checked' : ''}> Then read clinic websites in these localities (free)</label>
+        <button class="btn ${a.inr ? 'primary' : 'dark'}" style="margin-top:12px" data-act="autorun" ${S.busy ? 'disabled' : ''}>${a.inr ? (S.autoConfirm ? `Confirm: spend up to ₹${fmt(a.inr)}` : `Run ${a.steps.length} steps, up to ₹${fmt(a.inr)}`) : `Run ${a.steps.length} free step${a.steps.length > 1 ? 's' : ''}`}</button>
+        <p class="sub" style="margin-top:8px">Stops early once ${fmt(p.gap)} new contacts are found.</p>` : ''}` : ''}</div>`;
 }
 function viewLab() {
   const lab = S.lab; if (!lab) return '<div class="sk" style="height:420px"></div>';
@@ -174,9 +208,10 @@ function viewLab() {
     ${p ? `<div class="kpis" style="margin-top:14px"><div class="kpi"><b>${fmt(p.need)}</b><span>Contacts needed</span></div><div class="kpi"><b>${fmt(p.have)}</b><span>Already have</span></div><div class="kpi"><b>${fmt(p.gap)}</b><span>Still to find</span></div><div class="kpi"><b>${p.pick.length}</b><span>Localities to scout</span></div><div class="kpi"><b>${p.usdIfPaid ? '$' + p.usdIfPaid : '₹0'}</b><span>Cost if past free</span></div></div>
       <p class="sub" style="margin:10px 0 0">${esc(p.quoteNote)}. Based on ${Math.round(p.rate * 100)}% of contacts ending up onboarded.</p>
       ${p.warn ? `<div class="note-line">${esc(p.warn)}</div>` : ''}
-      ${p.pick.length && p.gap ? `<button class="btn dark" style="margin-top:12px" data-act="scout" ${S.busy ? 'disabled' : ''}>Scout ${p.pick.length} localit${p.pick.length > 1 ? 'ies' : 'y'} with Google Maps</button>` : ''}
+      ${p.pick.length && p.gap ? viewAuto(p) : ''}
       ${S.log ? `<div class="log">${esc(S.log)}</div>` : ''}` : ''}
   </section>
+  ${viewEnrich()}
   <section class="panel"><h2>Connections</h2><div class="sub">Where leads come from. Keys are stored on the server; only the last 4 characters are ever shown.</div>
     <div class="conns">${[...lab.sources, ...EXTRA].map((s) => connCard(s, lab)).join('')}</div></section>
   <section class="panel"><h2>Area coverage</h2><div class="sub">Green was scouted in the last 30 days and is skipped by the plan. Yellow is in the current plan.</div>
@@ -187,16 +222,50 @@ function viewLab() {
     ${(S.runs || []).slice(0, 25).map((r) => `<tr><td>${esc(String(r.at || '').slice(0, 16).replace('T', ' '))}</td><td>${esc(r.name || r.source)}</td><td>${esc([r.area, r.city].filter(Boolean).join(', '))}</td><td class="r">${r.ok ? fmt(r.found) : ''}</td><td class="r">${r.ok ? fmt(r.mobile) : ''}</td><td class="r">${r.ok ? fmt(r.new) : ''}</td><td class="r">${r.ok ? '₹' + fmt(r.inr) : ''}</td><td>${r.ok ? '<span class="pillx ok">Done</span>' : `<span class="pillx bad" title="${esc(r.error)}">Failed</span>`}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">No runs yet.</td></tr>'}
   </table></div></section>`;
 }
-async function scout() {
-  const p = S.plan; if (!p || S.busy) return;
-  S.busy = true; S.log = ''; render();
-  for (const area of p.pick) {
-    S.log += `${area}: running…`; render();
-    try { const r = (await api('/lab/run', { seg: p.seg, city: p.city, n: 60, source: 'gplaces', area })).results[0]; S.log = S.log.replace(`${area}: running…`, r.ok ? `${area}: ${r.found} found, ${r.new} new, ${r.mobile} with mobile\n` : `${area}: failed (${r.error})\n`); }
-    catch (e) { S.log = S.log.replace(`${area}: running…`, `${area}: failed\n`); }
+async function autoPlan(cap) {
+  S.capInr = cap; S.busy = true; render();
+  try { S.auto = { ...(await api('/lab/autoscout', { goal: S.goalText, capInr: cap })), goal: S.goalText }; S.plan = S.auto.plan; S.autoConfirm = false; }
+  catch (e) { fail(e); }
+  S.busy = false; render();
+}
+async function autoRun() {
+  const a = S.auto, p = S.plan; if (!a || S.busy) return;
+  if (a.inr && !S.autoConfirm) { S.autoConfirm = true; render(); return; }
+  S.autoEnrich = !!$('#autoenrich')?.checked;
+  S.busy = 'auto'; S.log = ''; render();
+  let found = 0; const done = [];
+  for (const x of a.steps) {
+    if (found >= p.gap) { S.log += `Goal reached: ${fmt(found)} new contacts. Remaining localities skipped.\n`; break; }
+    S.log += `${x.area} via ${x.name}: running…`; render();
+    try { const r = (await api('/lab/run', { seg: p.seg, city: p.city, n: 60, source: x.source, area: x.area })).results[0];
+      S.log = S.log.replace('running…', r.ok ? `${r.found} found, ${r.new} new, ${r.mobile} with mobile${r.inr ? `, ₹${r.inr}` : ''}\n` : `failed (${r.error})\n`);
+      if (r.ok) { found += r.new; done.push(x.area); } }
+    catch { S.log = S.log.replace('running…', 'failed\n'); }
     render();
   }
-  S.busy = false; S.map = null; await loadLab(); toast('Scouting finished');
+  if (S.autoEnrich && p.seg === 'clinic') for (const area of done) {
+    S.log += `${area} websites: reading…`; render();
+    try { const r = await api('/lab/enrich', { kind: 'website', area, limit: 25 }); S.log = S.log.replace('reading…', `${r.checked} read, ${r.gotMobile} gained a mobile\n`); }
+    catch { S.log = S.log.replace('reading…', 'failed\n'); }
+    render();
+  }
+  S.busy = false; S.auto = null; S.autoConfirm = false; S.map = null; await loadLab(); toast(`Auto-scout finished: ${fmt(found)} new contacts`);
+}
+async function enrichRun(kind) {
+  if (S.busy) return;
+  S.busy = 'enrich'; S.enStop = false; S.enLog = ''; render();
+  const area = S.enArea || '', max = kind === 'website' ? 10 : 5;
+  let tot = { checked: 0, a: 0, b: 0 };
+  for (let i = 0; i < max && !S.enStop; i++) {
+    let r; try { r = await api('/lab/enrich', { kind, area, limit: kind === 'website' ? 20 : 10 }); }
+    catch (e) { S.enLog += (e.message === 'key_missing' ? 'Add the SerpAPI key first.' : 'A batch failed. Try again.') + '\n'; break; }
+    if (!r.checked) break;
+    tot.checked += r.checked; tot.a += kind === 'website' ? r.gotMobile : r.sites; tot.b += kind === 'website' ? r.gotEmail : r.searches;
+    S.enLog = kind === 'website' ? `${fmt(tot.checked)} websites read: ${fmt(tot.a)} gained a mobile, ${fmt(tot.b)} an email.` : `${fmt(tot.checked)} clinics searched (${fmt(tot.b)} SerpAPI searches): ${fmt(tot.a)} websites found. Read them next.`;
+    render();
+  }
+  if (!tot.checked) S.enLog = 'Nothing left to do here.';
+  S.busy = false; S.enrich = null; await loadLab();
 }
 
 // ---------- Team ----------
@@ -372,12 +441,12 @@ function palette() {
 }
 function go(tab) { S.tab = tab; S.navOpen = false; render(); LOAD[tab](); }
 async function loadMap() { try { S.map = await api('/admin/map'); } catch (e) { fail(e); } if (S.tab === 'map') render(); }
-async function loadLab() { try { [S.lab, S.areas, S.runs] = await Promise.all([api('/lab'), api('/lab/areas').then((r) => r.areas), api('/lab/runs').then((r) => r.runs)]); } catch (e) { fail(e); } if (S.tab === 'lab') render(); }
+async function loadLab() { try { [S.lab, S.areas, S.runs, S.enrich] = await Promise.all([api('/lab'), api('/lab/areas').then((r) => r.areas), api('/lab/runs').then((r) => r.runs), api('/lab/enrich')]); } catch (e) { fail(e); } if (S.tab === 'lab') render(); }
 async function loadTeam() { try { [S.reps, S.over] = await Promise.all([api('/admin/reps'), api('/admin/overview')]); } catch (e) { fail(e); } if (S.tab === 'team' || S.tab === 'calendar') render(); }
 const LOAD = { calendar: () => S.reps || loadTeam(), plans: () => BP.load(), field: () => S.field || loadField(), invites: loadInvites, map: () => S.map || loadMap(), lab: () => S.lab || loadLab(), team: loadTeam };
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-tab],[data-metric],[data-area],[data-act],[data-ffilter],[data-photo],[data-bpday],[data-bprep],[data-bparea],[data-bpdel],[data-bpmove],[data-calday],[data-nav],[data-navsec]'); if (!t) return;
+  const t = e.target.closest('[data-tab],[data-metric],[data-area],[data-act],[data-ffilter],[data-photo],[data-bpday],[data-bprep],[data-bparea],[data-bpdel],[data-bpmove],[data-calday],[data-nav],[data-navsec],[data-actorreset]'); if (!t) return;
   if (BP.click(t)) return;
   if (t.dataset.calday) { const set = S.cal.days[t.dataset.calday], a = t.dataset.calarea; if (set.has(a)) set.delete(a); else if (set.size < 4) set.add(a); else toast('Up to 4 localities a day'); render(); return; }
   if (t.dataset.act === 'calsave') { saveCalendar(); return; }
@@ -397,11 +466,17 @@ document.addEventListener('click', (e) => {
   else if (t.dataset.metric) { S.metric = t.dataset.metric; render(); }
   else if (t.dataset.area) { S.sel = S.sel === t.dataset.area ? null : t.dataset.area; render(); }
   else if (t.dataset.act === 'clearsel') { S.sel = null; render(); }
-  else if (t.dataset.act === 'scout') scout();
+  else if (t.dataset.act === 'autorun') autoRun();
+  else if (t.dataset.act === 'enweb') enrichRun('website');
+  else if (t.dataset.act === 'enfind') enrichRun('findsite');
+  else if (t.dataset.act === 'enstop') { S.enStop = true; toast('Stopping after this batch'); }
+  else if (t.dataset.act === 'dbcheck') { S.dbcheck = 'Checking…'; render(); api('/lab/databar', {}).then((r) => { S.dbcheck = r.ok ? `Connected${r.name ? ' as ' + r.name : ''}${r.balance != null ? `, ${fmt(r.balance)} credits` : ''}` : r.error === 'key_refused' ? 'Databar refused this key' : 'Could not reach Databar'; render(); }).catch(() => { S.dbcheck = 'Could not check'; render(); }); }
+  else if (t.dataset.actorreset) api('/lab/actor', { source: t.dataset.actorreset, reset: true }).then((r) => { S.lab.actors = r.actors; toast('Back to the default actor'); render(); }).catch(fail);
   else if (t.dataset.act === 'signout') signOut();
 });
 document.addEventListener('change', (e) => {
   if (e.target.matches('[data-frep]')) { S.frep = e.target.value; render(); }
+  else if (e.target.matches('[data-enarea]')) { S.enArea = e.target.value; }
   else if (e.target.matches('[data-calrep]')) { S.calRep = e.target.value; S.cal = null; render(); }
 });
 document.addEventListener('keydown', (e) => {
@@ -411,7 +486,13 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('submit', async (e) => {
   const f = e.target; e.preventDefault();
   try {
-    if (f.id === 'goal') { S.goalText = $('#goaltext').value; S.plan = (await api('/lab/plan', { goal: S.goalText })).plan; S.log = ''; render(); }
+    if (f.id === 'goal') { S.goalText = $('#goaltext').value; S.plan = (await api('/lab/plan', { goal: S.goalText })).plan; S.log = ''; S.auto = null; render(); }
+    else if (f.id === 'autoform') { autoPlan(Math.max(0, Number(new FormData(f).get('cap')) || 0)); }
+    else if (f.dataset.actor) {
+      const d = new FormData(f); let input; try { input = JSON.parse(String(d.get('input') || '')); } catch { return toast('The input is not valid JSON'); }
+      try { S.lab.actors = (await api('/lab/actor', { source: f.dataset.actor, actor: String(d.get('actor') || '').trim(), input })).actors; toast('Actor saved'); render(); }
+      catch (x) { toast(x.message === 'invalid_actor' ? 'Actor looks like owner/name' : 'Check the input JSON'); }
+    }
     else if (f.dataset.key) { const v = f.querySelector('input').value.trim(); if (!v) return; S.lab.keys = (await api('/lab/key', { name: f.dataset.key, value: v })).keys; toast('Key saved'); render(); }
     else if (f.id === 'repform') {
       const d = new FormData(f), code = String(d.get('code') || '').trim();

@@ -1,4 +1,4 @@
-// Frido Care Field: admin. Four sections: Field (day plans and visit proof), Lead map, Source Lab, Team.
+// Frido Care Field: admin. Beat plans, Field (day plans and visit proof), Invites (link funnel), Lead map, Source Lab, Team.
 // Add ?demo=1 to try it with made-up numbers and no sign-in.
 import { planner } from './planner.js';
 import { leaflet, makeMap } from './maps.js';
@@ -213,14 +213,11 @@ function viewTeam() {
     <tr><th>Time</th><th>Rep</th><th>Clinic</th><th>Area</th><th>Outcome</th><th>Location</th></tr>
     ${(o?.live || []).map((v) => `<tr><td>${esc(new Date(v.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }))}</td><td>${esc(v.rep)}</td><td>${esc(v.name)}</td><td>${esc(v.area)}</td><td>${esc(v.outcome)}</td><td>${v.flagged ? `<span class="pillx warn">Off-site${v.distanceM != null ? ', ' + fmt(v.distanceM) + ' m' : ''}</span>` : '<span class="pillx ok">At clinic</span>'}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No check-ins yet today.</td></tr>'}
   </table></div></section>
-  <section class="panel"><h2>Invites</h2><div class="sub">${S.inv ? `${S.inv.summary.sent} sent, ${S.inv.summary.anyOpen} opened something, ${S.inv.summary.brochure} opened the brochure` : ''}</div><div class="scroll"><table>
-    <tr><th>When</th><th>Rep</th><th>Sent to</th><th>Type</th><th class="r">Play Store</th><th class="r">App Store</th><th class="r">Brochure</th></tr>
-    ${(S.inv?.invites || []).slice(0, 40).map((i) => `<tr><td>${esc(new Date(i.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</td><td>${esc(i.rep)}</td><td>${esc(i.name || 'No name')}</td><td>${i.audience === 'clinic' ? 'Clinic' : 'Physio'}</td><td class="r">${i.clicks.play}</td><td class="r">${i.clicks.ios}</td><td class="r">${i.clicks.brochure}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No invites sent yet.</td></tr>'}
-  </table></div></section>
   <section class="panel"><h2>Reps</h2><div class="sub">Phone numbers show the last 4 digits only.</div><div class="scroll"><table>
     <tr><th>Name</th><th>Phone</th><th>Role</th><th>Area</th><th>Onboarding code</th><th class="r">Visits/day</th><th class="r">Onboard/week</th><th>Status</th></tr>
     ${reps.reps.map((r) => `<tr><td><b>${esc(r.name)}</b></td><td>${esc(r.phone)}</td><td>${esc(r.role)}</td><td>${esc([...r.localities, ...r.zones.map((z) => z + ' zone')].join(', ') || 'Not set')}</td><td>${r.code ? esc(r.code) : '<span class="pillx warn">Not set</span>'}</td><td class="r">${r.targets.visitsPerDay || 15}</td><td class="r">${r.targets.onboardPerWeek ?? 5}</td><td>${r.active ? '<span class="pillx ok">Active</span>' : '<span class="pillx">Off</span>'}</td></tr>`).join('')}
   </table></div></section>
+  ${viewCalendar()}
   <div class="grid2" style="grid-template-columns:1fr 1fr">
     <section class="panel"><h2>Add or update a rep</h2><div class="sub">Use the same mobile number to update someone.</div>
       <form id="repform"><div class="formgrid">
@@ -239,11 +236,78 @@ function viewTeam() {
   </div>`;
 }
 
+// ---------- Weekly beat calendar (Team tab) ----------
+const WD = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
+function viewCalendar() {
+  const reps = (S.reps?.reps || []).filter((r) => String(r.role).toLowerCase() !== 'admin' && r.active);
+  if (!reps.length) return '';
+  const r = reps.find((x) => x.id === S.calRep) || reps[0]; S.calRep = r.id;
+  if (!S.cal || S.cal.id !== r.id) S.cal = { id: r.id, days: Object.fromEntries(Object.keys(WD).map((d) => [d, new Set(r.calendar?.[d] || [])])) };
+  const zones = S.reps.zones.pune, own = r.localities.length ? r.localities : r.zones.flatMap((z) => zones[z] || []);
+  const opts = own.length ? own : Object.values(zones).flat();
+  const empty = Object.values(S.cal.days).every((x) => !x.size);
+  return `<section class="panel"><div class="phead"><div><h2>Weekly beat calendar</h2><div class="sub">Which localities each rep covers on each weekday, up to 4 a day. Auto-plan and the rep's Start my day use it. Once a rep has any day set, an empty day is a day off. With nothing set, auto-plan uses all their localities.</div></div>
+    <label class="pick"><span>Rep</span><select data-calrep>${reps.map((x) => `<option value="${esc(x.id)}" ${x.id === r.id ? 'selected' : ''}>${esc(x.name || x.phone)}</option>`).join('')}</select></label></div>
+    ${own.length ? '' : '<div class="note-line">This rep has no localities yet, so every locality is shown. Set their localities below to keep this list short.</div>'}
+    <div class="cal">${Object.entries(WD).map(([d, l]) => `<div class="cal-day"><b>${l}</b><div>${opts.map((a) => `<button class="chipx" data-calday="${d}" data-calarea="${esc(a)}" aria-pressed="${S.cal.days[d].has(a)}">${esc(a)}</button>`).join('')}</div>${S.cal.days[d].size ? '' : `<small class="muted">${empty ? 'All localities' : 'Day off'}</small>`}</div>`).join('')}</div>
+    <div style="display:flex;gap:8px;margin-top:14px"><button class="btn dark sm" data-act="calsave">Save calendar</button><button class="btn light sm" data-act="calclear">Clear</button></div></section>`;
+}
+async function saveCalendar() {
+  const cal = Object.fromEntries(Object.entries(S.cal.days).map(([d, set]) => [d, [...set]]));
+  try { await api('/admin/reps', { id: S.cal.id, calendar: cal }); toast('Calendar saved'); S.bp && (S.bp.board = null); S.cal = null; await loadTeam(); }
+  catch (e) { fail(e); }
+}
+
+// ---------- Invites: the link funnel ----------
+function bar(v, max) { return `<div class="prog"><i style="width:${max ? Math.round(100 * v / max) : 0}%"></i></div>`; }
+function viewInvites() {
+  const f = S.fun, inv = S.inv;
+  const ranges = [[7, '7 days'], [14, '14 days'], [30, '30 days'], [90, '90 days']];
+  const head = `<div class="fbar"><div class="seg" role="group" aria-label="Period">${ranges.map(([n, l]) => `<button data-funrange="${n}" aria-pressed="${(S.funRange || 14) === n}">${l}</button>`).join('')}</div><button class="btn light sm" data-act="funreload">Refresh</button></div>`;
+  if (!f) return head + '<div class="sk" style="height:520px"></div>';
+  const t = f.totals, steps = [['Sent', t.sent], ['Opened anything', t.opened], ['Opened the brochure', t.brochure], ['Tapped a store link', t.store], ...(f.installsLoaded ? [['Installed', t.installs], ['Signed up', t.signups]] : [])];
+  const dmax = Math.max(1, ...f.byDay.map((d) => d.sent));
+  return `${head}
+  <div class="kpis wide">
+    <div class="kpi"><b>${fmt(t.sent)}</b><span>Invites sent</span></div>
+    <div class="kpi"><b>${t.openRate}%</b><span>Opened</span></div>
+    <div class="kpi"><b>${fmt(t.brochure)}</b><span>Brochure opened</span></div>
+    <div class="kpi"><b>${t.storeRate}%</b><span>Tapped a store link</span></div>
+    <div class="kpi"><b>${t.medianHoursToOpen == null ? '–' : t.medianHoursToOpen + ' h'}</b><span>Time to first open</span></div>
+    <div class="kpi"><b>${f.installsLoaded ? fmt(t.installs) : '–'}</b><span>Installs</span></div>
+  </div>
+  <div class="grid2">
+    <section class="panel"><h2>Funnel</h2><div class="sub">${esc(f.from)} to ${esc(f.to)}. Each invite counts once per step, however many times it was tapped.</div>
+      <div class="funnel wide">${steps.map(([l, v]) => `<div><span>${l}</span><i style="width:${Math.max(1, 100 * v / Math.max(1, t.sent))}%"></i><b>${fmt(v)}</b></div>`).join('')}</div>
+      ${f.installsLoaded ? '' : '<p class="sub" style="margin-top:10px">Installs and sign-ups come from the Frido Care backend. Paste them below to complete the funnel.</p>'}</section>
+    <section class="panel"><h2>By day</h2><div class="sub">Invites sent, and how many were opened</div><div class="scroll"><table>
+      <tr><th>Day</th><th style="width:40%">Sent</th><th class="r">Sent</th><th class="r">Opened</th><th class="r">Brochure</th><th class="r">Store</th></tr>
+      ${[...f.byDay].reverse().map((d) => `<tr><td class="nowrap">${esc(new Date(d.day + 'T06:00:00Z').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', ''))}</td><td style="min-width:90px">${bar(d.sent, dmax)}</td><td class="r">${d.sent}</td><td class="r">${d.opened}</td><td class="r">${d.brochure}</td><td class="r">${d.store}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No invites in this period.</td></tr>'}
+    </table></div></section>
+  </div>
+  <section class="panel"><h2>By rep</h2><div class="sub">From a visit means the rep sent it right after checking in at that clinic.</div><div class="scroll"><table>
+    <tr><th>Rep</th><th class="r">Sent</th><th class="r">From a visit</th><th class="r">Opened</th><th class="r">Brochure</th><th class="r">Store tapped</th><th class="r">Installs</th><th class="r">Sign-ups</th><th class="r">Time to open</th></tr>
+    ${f.byRep.map((r) => `<tr><td><b>${esc(r.name || 'Rep')}</b></td><td class="r">${r.sent}</td><td class="r">${r.fromVisit}</td><td class="r">${r.opened} <span class="muted">(${r.openRate}%)</span></td><td class="r">${r.brochure}</td><td class="r">${r.store} <span class="muted">(${r.storeRate}%)</span></td><td class="r">${f.installsLoaded ? r.installs : '–'}</td><td class="r">${f.installsLoaded ? r.signups : '–'}</td><td class="r">${r.medianHoursToOpen == null ? '–' : r.medianHoursToOpen + ' h'}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">No invites in this period.</td></tr>'}
+  </table></div></section>
+  <section class="panel"><h2>Latest invites</h2><div class="sub">${inv ? `${inv.summary.sent} sent in all, ${inv.summary.anyOpen} opened something` : ''}</div><div class="scroll"><table>
+    <tr><th>When</th><th>Rep</th><th>Sent to</th><th>Type</th><th class="r">Play Store</th><th class="r">App Store</th><th class="r">Brochure</th></tr>
+    ${(inv?.invites || []).slice(0, 40).map((i) => `<tr><td>${esc(new Date(i.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</td><td>${esc(i.rep)}</td><td>${esc(i.name || 'No name')}</td><td>${i.audience === 'clinic' ? 'Clinic' : 'Physio'}</td><td class="r">${i.clicks.play}</td><td class="r">${i.clicks.ios}</td><td class="r">${i.clicks.brochure}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No invites sent yet.</td></tr>'}
+  </table></div></section>
+  <section class="panel"><h2>Load installs and sign-ups</h2><div class="sub">From the Frido Care backend, one line per onboarding code and day: code, date (YYYY-MM-DD), installs, sign-ups. Loading the same code and day again replaces it.</div>
+    <form id="installs"><textarea class="bulk" name="rows" placeholder="FC-ASHA01, 2026-12-12, 4, 2&#10;FC-RAVI02, 2026-12-12, 1, 1"></textarea><button class="btn dark" style="margin-top:12px">Load</button></form>
+    <div class="log" id="instlog"></div></section>`;
+}
+async function loadInvites() {
+  const n = S.funRange || 14, from = new Date(Date.now() + 5.5 * 3600000 - (n - 1) * 86400000).toISOString().slice(0, 10);
+  try { [S.fun, S.inv] = await Promise.all([api('/admin/funnel?from=' + from), api('/admin/invites')]); } catch (e) { fail(e); }
+  if (S.tab === 'invites') render();
+}
+
 // ---------- shell ----------
-const TABS = [['plans', 'Beat plans'], ['field', 'Field'], ['map', 'Lead map'], ['lab', 'Source Lab'], ['team', 'Team']];
+const TABS = [['plans', 'Beat plans'], ['field', 'Field'], ['invites', 'Invites'], ['map', 'Lead map'], ['lab', 'Source Lab'], ['team', 'Team']];
 const BP = planner({ S, api: (p, b) => api(p, b), render: () => render(), toast: (m) => toast(m), esc, fmt });
 function render() {
-  const body = { plans: BP.view, field: viewField, map: viewMap, lab: viewLab, team: viewTeam }[S.tab]();
+  const body = { plans: BP.view, field: viewField, invites: viewInvites, map: viewMap, lab: viewLab, team: viewTeam }[S.tab]();
   $('#app').innerHTML = `<header class="top"><div class="brand"><img src="/icon.svg" alt="">Frido Care Field<span class="muted" style="font-weight:400">Admin</span></div>
     <nav class="tabs">${TABS.map(([id, l]) => `<button data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${l}</button>`).join('')}</nav>
     ${DEMO ? '<span class="pillx warn">Sample data</span>' : '<button class="link" data-act="signout">Sign out</button>'}</header>${body}`;
@@ -253,12 +317,17 @@ function render() {
 }
 async function loadMap() { try { S.map = await api('/admin/map'); } catch (e) { fail(e); } if (S.tab === 'map') render(); }
 async function loadLab() { try { [S.lab, S.areas, S.runs] = await Promise.all([api('/lab'), api('/lab/areas').then((r) => r.areas), api('/lab/runs').then((r) => r.runs)]); } catch (e) { fail(e); } if (S.tab === 'lab') render(); }
-async function loadTeam() { try { [S.reps, S.over, S.inv] = await Promise.all([api('/admin/reps'), api('/admin/overview'), api('/admin/invites')]); } catch (e) { fail(e); } if (S.tab === 'team') render(); }
-const LOAD = { plans: () => BP.load(), field: () => S.field || loadField(), map: () => S.map || loadMap(), lab: () => S.lab || loadLab(), team: loadTeam };
+async function loadTeam() { try { [S.reps, S.over] = await Promise.all([api('/admin/reps'), api('/admin/overview')]); } catch (e) { fail(e); } if (S.tab === 'team') render(); }
+const LOAD = { plans: () => BP.load(), field: () => S.field || loadField(), invites: loadInvites, map: () => S.map || loadMap(), lab: () => S.lab || loadLab(), team: loadTeam };
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-tab],[data-metric],[data-area],[data-act],[data-ffilter],[data-photo],[data-bpday],[data-bprep],[data-bparea],[data-bpdel],[data-bpmove]'); if (!t) return;
+  const t = e.target.closest('[data-tab],[data-metric],[data-area],[data-act],[data-ffilter],[data-photo],[data-bpday],[data-bprep],[data-bparea],[data-bpdel],[data-bpmove],[data-calday],[data-funrange]'); if (!t) return;
   if (BP.click(t)) return;
+  if (t.dataset.calday) { const set = S.cal.days[t.dataset.calday], a = t.dataset.calarea; if (set.has(a)) set.delete(a); else if (set.size < 4) set.add(a); else toast('Up to 4 localities a day'); render(); return; }
+  if (t.dataset.act === 'calsave') { saveCalendar(); return; }
+  if (t.dataset.act === 'calclear') { Object.values(S.cal.days).forEach((x) => x.clear()); render(); return; }
+  if (t.dataset.funrange) { S.funRange = Number(t.dataset.funrange); S.fun = null; render(); loadInvites(); return; }
+  if (t.dataset.act === 'funreload') { S.fun = null; render(); loadInvites(); return; }
   if (t.dataset.ffilter) { S.ffilter = t.dataset.ffilter; render(); return; }
   if (t.dataset.photo) { openPhoto(t.dataset.photo); return; }
   if (t.dataset.act === 'lbclose' || t.id === 'lightbox') { $('#lightbox').hidden = true; return; }
@@ -273,6 +342,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('change', (e) => {
   if (e.target.matches('[data-fday]')) { S.fday = e.target.value; S.frep = ''; S.field = null; render(); loadField(); }
   else if (e.target.matches('[data-frep]')) { S.frep = e.target.value; render(); }
+  else if (e.target.matches('[data-calrep]')) { S.calRep = e.target.value; S.cal = null; render(); }
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#lightbox') && !$('#lightbox').hidden) $('#lightbox').hidden = true; });
 document.addEventListener('submit', async (e) => {
@@ -284,6 +354,13 @@ document.addEventListener('submit', async (e) => {
       const d = new FormData(f), code = String(d.get('code') || '').trim();
       await api('/admin/reps', { phone: d.get('phone'), name: d.get('name') || undefined, role: d.get('role'), localities: d.getAll('loc'), targets: { visitsPerDay: Number(d.get('vpd')), onboardPerWeek: Number(d.get('opw')) }, ...(code ? { code } : {}) });
       toast('Rep saved'); loadTeam();
+    } else if (f.id === 'installs') {
+      const rows = String(new FormData(f).get('rows') || '').split('\n').map((l) => l.split(/[,\t;]/).map((x) => x.trim())).filter((p) => p.length >= 3 && p[0])
+        .map(([code, day, installs, signups]) => ({ code, day, installs: Number(installs || 0), signups: Number(signups || 0) }));
+      if (!rows.length) return toast('Paste at least one line: code, date, installs, sign-ups');
+      let r; try { r = await api('/admin/installs', { rows }); } catch (x) { $('#instlog').textContent = 'Nothing loaded. Check each line: code, YYYY-MM-DD, installs, sign-ups.'; return; }
+      $('#instlog').textContent = `${r.saved} loaded.` + (r.bad.length ? `\nLines not read: ${r.bad.join(', ')}` : '') + (r.unknownCodes.length ? `\nCodes not given to any rep: ${r.unknownCodes.join(', ')}` : '');
+      S.fun = null; loadInvites();
     } else if (f.id === 'codes') {
       const rows = String(new FormData(f).get('rows') || '').split('\n').map((l) => l.split(/[,\t;]/).map((x) => x.trim())).filter((p) => p.length >= 2 && p[0]).map(([phone, code]) => ({ phone, code }));
       if (!rows.length) return toast('Paste at least one line: number, code');

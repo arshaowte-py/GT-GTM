@@ -30,6 +30,13 @@ Try the rep app without sign-in: serve `public/` and open `/rep/index.html?demo=
 - Admin **Field** tab (first tab of `/admin`): pick a day (last 14) and a rep. Shows each rep's plan (areas, progress, skips, area changes), every visit as a card (proof photo, status, location check, summary, tags, Google Maps link), a "To review" filter (off-site, no GPS, old photo), and skipped clinics with reasons. Photos are fetched with the admin's sign-in and open full size on click.
 - API: `GET /api/admin/plans?day=`, `GET /api/admin/visits?day=` (default today, up to 60 days back), `GET /api/admin/proof/{visitId}`.
 
+## Weekly calendar, auto-plan and the invite funnel
+- **Weekly beat calendar** (Team tab): localities per weekday per rep, up to 4 a day, saved on `gt_users/{id}.calendar`. Once any day is set, an empty day is a day off. Beat plans and the rep's Start my day preselect today's localities from it.
+- **Auto-plan** (Beat plans → Auto-plan): builds and assigns the day's route for every rep with no plan yet, one rep after another so no clinic goes to two reps. Reps who started their own day or already have an assigned plan are left alone. `POST /api/admin/beat/auto { day }`.
+- **Every morning at 7** (toggle on Beat plans, stored in `gt_settings/autoplan`): the scheduled function `gtAutoPlan` (07:00 IST) runs the same auto-plan for today. It is off until an admin turns it on. Deploying it creates a Cloud Scheduler job.
+- **Invites tab**: funnel per rep and per day (sent → opened → brochure → store tapped → installs → sign-ups), time to first open, and how many invites were sent right after a visit. Each tracked link keeps its first and last open time. Invites sent from the visit screen carry the clinic and visit.
+- **Installs and sign-ups** come from the Frido Care backend, pasted on the Invites tab as `code, YYYY-MM-DD, installs, sign-ups` (`POST /api/admin/installs`, saved in `gt_installs/{code}_{day}`). `GET /api/admin/funnel?from=&to=` (default the last 14 days, at most 90).
+
 ## Invite attribution
 - Play Store: the link carries `referrer=utm_source=gt_field&utm_medium=whatsapp&utm_campaign=CODE`.
 - App Store: the link carries `ct=CODE`. Apple only records it when the provider token `pt` is set: put it in `functions/src/invite.js` (`iosProviderToken`).

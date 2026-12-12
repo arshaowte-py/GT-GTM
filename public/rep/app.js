@@ -202,6 +202,9 @@ function viewToday() {
 // ---------- the day plan ----------
 // Default pick: the best-suggested localities until they hold a full day (target plus spares), at most 2.
 function defaultPick(t) {
+  // The weekly beat calendar comes first: the localities the manager set for this weekday.
+  const cal = (t.calendar?.areas || []).filter((a) => (t.suggest || []).some((x) => x.area === a));
+  if (cal.length) return new Set(cal);
   const need = (t.targets?.visitsPerDay || 15) + 3, pick = [];
   let n = 0;
   for (const a of t.suggest || []) { if (!a.open || pick.length >= 2 || n >= need) break; pick.push(a.area); n += a.open; }
@@ -358,7 +361,7 @@ function inviteCard() {
 // Invite sheet, like "Refer a Product" in the Frido Care app: item card, onboarding code, doctor's mobile, Send on Whatsapp.
 function openInvite(pre = {}) {
   visit = null; const v = S.invite;
-  S.inv = { audience: pre.audience || S.inv?.audience || 'solo', name: pre.name || '', phone: pre.phone || '' };
+  S.inv = { audience: pre.audience || S.inv?.audience || 'solo', name: pre.name || '', phone: pre.phone || '', stopId: pre.stopId || '' };
   const f = S.inv, sent = S.sent || [];
   const chip = (n, l) => n ? `<em class="on">${l}</em>` : '';
   const body = !v ? `<div class="sk" style="height:160px;margin-top:16px"></div>`
@@ -383,7 +386,7 @@ async function sendWa() {
   const btn = $('[data-act=sendwa]'); btn.disabled = true;
   const w = window.open('', '_blank'); // opened now, while the tap still counts, then pointed at WhatsApp
   try {
-    const r = await api('/rep/invites', { name, audience: S.inv.audience, phone: d || undefined });
+    const r = await api('/rep/invites', { name, audience: S.inv.audience, phone: d || undefined, ...(S.inv.stopId ? { stopId: S.inv.stopId } : {}) });
     if (w) w.location = r.whatsapp; else location.href = r.whatsapp;
     S.sentLoaded = false; closeSheet(); toast('Invite ready in WhatsApp');
   } catch (e) { if (w) w.close(); btn.disabled = false; toast(e.message === 'code_not_set' ? 'Your onboarding code is not set yet.' : errText(e)); }
@@ -645,7 +648,7 @@ document.addEventListener('click', (e) => {
   else if (a === 'refresh') loadToday({ quiet: true });
   else if (a === 'signout') signOut();
   else if (a === 'invite') openInvite();
-  else if (a === 'invitestop') { const st = S.lastStop || {}; openInvite({ name: st.name, phone: st.phones?.[0], audience: 'clinic' }); }
+  else if (a === 'invitestop') { const st = S.lastStop || {}; openInvite({ name: st.name, phone: st.phones?.[0], audience: 'clinic', stopId: st.stopId }); }
   else if (a === 'sendwa') sendWa();
   else if (a === 'copycode' && S.invite?.code) navigator.clipboard.writeText(S.invite.code).then(() => toast('Code copied'), () => toast(S.invite.code));
   else if (a === 'copylink' && S.invite?.code) navigator.clipboard.writeText(S.invite.link).then(() => toast('Link copied'), () => toast(S.invite.link));

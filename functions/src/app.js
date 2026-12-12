@@ -11,6 +11,8 @@ import { repGame, weeklyBoard, visitPoints } from './game.js';
 import { cleanCode, storeLinks, shortLink, inviteMessage, whatsappUrl, platformOf, landingHtml, CODE_RE, AUDIENCES, KINDS, INVITE_ID_RE, cleanName, inviteText, inviteWhatsapp, inviteTarget } from './invite.js';
 import { randomBytes } from 'node:crypto';
 import { distanceM, directionsUrl } from './geo.js';
+import { cleanCalendar, areasFor, runAutoPlan, WEEKDAYS } from './autoplan.js';
+import { inviteFunnel, cleanInstallRows } from './funnel.js';
 
 const istNow = () => new Date().toISOString();
 const istDay = (iso = istNow()) => new Date(Date.parse(iso) + 5.5 * 3600000).toISOString().slice(0, 10);
@@ -63,6 +65,8 @@ export function createApp({ store, requireUser, now = istNow }) {
       week: { onboarded: all.filter((v) => v.day >= weekStart(now()) && v.outcome === 'onboarded').length },
       targets: { visitsPerDay: target, onboardPerWeek: user.targets?.onboardPerWeek || 5 },
       patch: { zones: user.zones, localities: user.localities, areas: patchAreas(user) },
+      // Today's localities from the weekly beat calendar (preselected on Start my day).
+      calendar: (() => { const c = areasFor(user, today), p = patchAreas(user); return { from: c.from, areas: c.areas.filter((a) => p.includes(a)) }; })(),
     };
   }
 
@@ -171,8 +175,18 @@ export function createApp({ store, requireUser, now = istNow }) {
     const to = b.phone ? phoneId(b.phone) : null;
     if (b.phone && !to) return res.status(400).json({ error: 'invalid_phone' });
     const id = BigInt('0x' + randomBytes(6).toString('hex')).toString(36).padStart(8, '0').slice(-8);
-    const at = now();
-    const inv = { id, repId: req.user.id, repName: req.user.name || '', code, audience, name, to, at, day: istDay(at), clicks: {} };
+    const at = now(), day = istDay(at);
+    // Sent from a visit: link the invite to that clinic and visit, so the funnel can trace it back.
+    let link = {};
+    if (typeof b.stopId === 'string' && b.stopId && b.stopId.length <= 200) {
+      const c = await store.contact(contactIdOfStop(b.stopId));
+      const onPlan = !!(await store.plan(req.user.id, day))?.stops?.some((s) => s.stopId === b.stopId);
+      if (c && (onPlan || inPatch(c, req.user))) {
+        const v = (await store.visitsByRep(req.user.id)).find((x) => x.day === day && x.stopId === b.stopId);
+        link = { stopId: b.stopId, contactId: c.id, area: placeOf(c).area || '', ...(v ? { visitId: v.id } : {}) };
+      }
+    }
+    const inv = { id, repId: req.user.id, repName: req.user.name || '', code, audience, name, to, at, day, clicks: {}, ...link };
     await store.createInvite(inv);
     res.json({ id, message: inviteText(inv), whatsapp: inviteWhatsapp(inv, to) });
   }));
@@ -185,7 +199,7 @@ export function createApp({ store, requireUser, now = istNow }) {
   api.get('/rep/ranks', wrap(async (req, res) => {
     const today = istDay(now()), week = weekStart(now());
     const [reps, visits] = await Promise.all([store.reps(), store.visitsSince('2000-01-01')]);
-    const field = reps.filter((r) => r.active !== false && r.role !== 'admin');
+    const field = reps.filter((r) => r.active !== false && String(r.role || '').toLowerCase() !== 'admin');
     const board = weeklyBoard(visits, field, { today, week });
     res.json({ week, board: board.map((r, i) => ({ rank: i + 1, name: r.name, points: r.week, level: r.level, streak: r.streak, me: r.id === req.user.id })) });
   }));
@@ -196,7 +210,7 @@ export function createApp({ store, requireUser, now = istNow }) {
 
   admin.get('/reps', wrap(async (req, res) => {
     const reps = await store.reps();
-    res.json({ reps: reps.map((r) => ({ id: r.id, phone: maskPhone(r.id), name: r.name || '', role: r.role || 'rep', active: r.active !== false, code: r.code || '', zones: r.zones || [], localities: r.localities || [], targets: r.targets || {} })), zones: ZONES });
+    res.json({ reps: reps.map((r) => ({ id: r.id, phone: maskPhone(r.id), name: r.name || '', role: r.role || 'rep', active: r.active !== false, code: r.code || '', zones: r.zones || [], localities: r.localities || [], targets: r.targets || {}, calendar: r.calendar || {} })), zones: ZONES, weekdays: WEEKDAYS });
   }));
 
   admin.post('/reps', wrap(async (req, res) => {
@@ -211,6 +225,7 @@ export function createApp({ store, requireUser, now = istNow }) {
     if (b.active !== undefined) data.active = !!b.active;
     if (b.zones !== undefined) data.zones = (Array.isArray(b.zones) ? b.zones : []).filter((z) => allZones.includes(z));
     if (b.localities !== undefined) data.localities = (Array.isArray(b.localities) ? b.localities : []).filter((a) => allAreas.includes(a));
+    if (b.calendar !== undefined) data.calendar = cleanCalendar(b.calendar);
     if (b.targets !== undefined) data.targets = {
       visitsPerDay: Math.max(1, Math.min(40, Number(b.targets.visitsPerDay) || 15)),
       onboardPerWeek: Math.max(0, Math.min(100, Number(b.targets.onboardPerWeek) || 5)),
@@ -305,16 +320,16 @@ export function createApp({ store, requireUser, now = istNow }) {
   admin.get('/beat', wrap(async (req, res) => {
     const day = planDay(req.query.day);
     if (!day) return res.status(400).json({ error: 'invalid_day' });
-    const reps = (await store.reps()).filter((r) => r.active !== false && r.role !== 'admin');
+    const reps = (await store.reps()).filter((r) => r.active !== false && String(r.role || '').toLowerCase() !== 'admin');
     const plans = await store.plansOn(day);
-    const board = reps.map((r) => { const p = plans.find((x) => x.repId === r.id); return { id: r.id, name: r.name || maskPhone(r.id), localities: r.localities || [], target: r.targets?.visitsPerDay || 15, plan: p ? { ...planSummary(p), assigned: !!p.assignedBy } : null }; })
+    const board = reps.map((r) => { const p = plans.find((x) => x.repId === r.id); return { id: r.id, name: r.name || maskPhone(r.id), localities: r.localities || [], calendar: areasFor(r, day), target: r.targets?.visitsPerDay || 15, plan: p ? { ...planSummary(p), assigned: !!p.assignedBy, auto: !!p.auto } : null }; })
       .sort((a, b) => a.name.localeCompare(b.name));
     const repId = String(req.query.rep || '');
     if (!repId) return res.json({ day, reps: board });
     const areas = String(req.query.areas || '').split(',').map((a) => a.trim()).filter((a) => ALL_AREAS.includes(a)).slice(0, 6);
     const rep = board.find((r) => r.id === repId);
     if (!rep) return res.status(404).json({ error: 'unknown_rep' });
-    const use = areas.length ? areas : rep.localities.filter((a) => ALL_AREAS.includes(a));
+    const use = areas.length ? areas : rep.calendar.areas.length ? rep.calendar.areas : rep.localities.filter((a) => ALL_AREAS.includes(a));
     const ctx = await beatContext(repId, day, use);
     const plan = ctx.plan;
     const size = Math.max(rep.target, 5) + 3;
@@ -348,6 +363,23 @@ export function createApp({ store, requireUser, now = istNow }) {
     res.json({ ok: true, plan: planSummary(plan), km: Math.round(kmTotal * 10) / 10 });
   }));
 
+  // Auto-plan: build and assign the day's plan for every rep who has none yet, from their weekly calendar.
+  admin.post('/beat/auto', wrap(async (req, res) => {
+    const day = planDay(req.body?.day);
+    if (!day) return res.status(400).json({ error: 'invalid_day' });
+    const only = Array.isArray(req.body?.repIds) ? req.body.repIds.map(String).slice(0, 200) : null;
+    const out = await runAutoPlan(store, { day, at: now(), by: 'Auto-plan, ' + (req.user.name || maskPhone(req.user.id)), since: daysAgo(60, now()), only });
+    res.json({ day, results: out.results, assigned: out.plans.length });
+  }));
+  // The morning run (07:00 IST) is off until an admin turns it on.
+  admin.get('/autoplan', wrap(async (req, res) => { res.json(await autoplanSetting()); }));
+  admin.post('/autoplan', wrap(async (req, res) => {
+    const v = { enabled: !!req.body?.enabled, by: req.user.name || maskPhone(req.user.id), at: now() };
+    await store.saveSetting('autoplan', v);
+    res.json(v);
+  }));
+  async function autoplanSetting() { const s = (await store.setting('autoplan')) || {}; return { enabled: !!s.enabled, by: s.by || null, at: s.at || null, lastRun: s.lastRun || null }; }
+
   admin.get('/plans', wrap(async (req, res) => {
     const day = reviewDay(req.query);
     if (!day) return res.status(400).json({ error: 'invalid_day' });
@@ -372,6 +404,26 @@ export function createApp({ store, requireUser, now = istNow }) {
     const sum = { sent: list.length, play: 0, ios: 0, brochure: 0, anyOpen: 0 };
     for (const i of list) { const c = clicksOf(i); if (c.play) sum.play++; if (c.ios) sum.ios++; if (c.brochure) sum.brochure++; if (c.play || c.ios || c.brochure) sum.anyOpen++; }
     res.json({ summary: sum, invites: list.slice(0, 200).map((i) => ({ at: i.at, rep: i.repName, name: i.name, audience: i.audience, clicks: clicksOf(i) })) });
+  }));
+
+  // Invite funnel per rep and per day (default the last 14 days, at most 90).
+  admin.get('/funnel', wrap(async (req, res) => {
+    const today = istDay(now());
+    const to = DAY_RE.test(String(req.query.to || '')) && req.query.to <= today ? String(req.query.to) : today;
+    let from = DAY_RE.test(String(req.query.from || '')) ? String(req.query.from) : daysAgo(13, now());
+    if (from > to) from = to;
+    if (from < daysAgo(89, now())) from = daysAgo(89, now());
+    const [invites, installs, reps] = await Promise.all([store.invitesSince(from), store.installsSince(from), store.reps()]);
+    const f = inviteFunnel(invites, installs, reps, { from, to });
+    res.json({ ...f, byRep: f.byRep.map(({ repId, ...r }) => r), installsLoaded: installs.length > 0 });
+  }));
+  // Installs and sign-ups by onboarding code and day, from the Frido Care backend: [{ code, day, installs, signups }].
+  admin.post('/installs', wrap(async (req, res) => {
+    const { ok, bad } = cleanInstallRows(req.body?.rows, CODE_RE);
+    if (!ok.length) return res.status(400).json({ error: 'invalid_rows', bad });
+    const known = new Set((await store.reps()).map((r) => r.code).filter(Boolean));
+    await store.saveInstalls(ok);
+    res.json({ saved: ok.length, bad, unknownCodes: [...new Set(ok.map((r) => r.code).filter((c) => !known.has(c)))] });
   }));
 
   // Lead map: counts and locations only, never names or phone numbers.

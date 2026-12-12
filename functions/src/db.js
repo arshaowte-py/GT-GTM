@@ -25,5 +25,7 @@ export const COL = {
   gtAreas: 'gt_areas',
   gtBeats: 'gt_beats',       // {repId}_{day}: the rep's saved list for the day (no phones)
   gtSends: 'gt_invite_sends', // {id}: one invite to one doctor or clinic, with click counts
+  gtInstalls: 'gt_installs', // {CODE}_{day}: installs and sign-ups reported by the Frido Care backend
+  gtSettings: 'gt_settings', // {name}: admin switches, e.g. autoplan { enabled }
   gtInvites: 'gt_invites',   // {CODE}: total, android, ios, other, days.{YYYY-MM-DD} (open counts only)       // locality coverage: lastScoutedAt, counts
 };
